@@ -42,11 +42,12 @@ fun TitleView(
     ) {
         KompaktIconButton(
             modifier = Modifier.wrapContentSize(),
-            commonR.drawable.ic_cancel
-        ) {
-            onCloseClicked()
-            viewModel.showLeaveBottomSheet()
-        }
+            iconResId = commonR.drawable.ic_cancel,
+            onClick = {
+                onCloseClicked()
+                viewModel.showLeaveBottomSheet()
+            }
+        )
         Text(
             modifier = Modifier.wrapContentSize(),
             text = stringResource(id = R.string.my_places_title_edit),

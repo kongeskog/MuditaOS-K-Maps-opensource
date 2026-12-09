@@ -5,7 +5,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import com.mudita.kompakt.commonUi.KompaktTheme
-import com.mudita.map.common.components.VerticalConfirmationDialog
+import com.mudita.kompakt.commonUi.components.modal.KompaktModal
+import com.mudita.kompakt.commonUi.components.modal.KompaktModalType
 import com.mudita.maps.frontitude.R
 
 @Composable
@@ -15,21 +16,17 @@ fun CancelDownloadDialog(
     onCancelDownload: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    VerticalConfirmationDialog(
-        title = stringResource(R.string.common_dialog_h1_canceldownload),
-        description = stringResource(R.string.maps_downloaded_dialog_body_youcanalwaysdownload, mapName),
+    KompaktModal(
+        kompaktModalType = KompaktModalType.Confirm(
+            title = stringResource(R.string.common_dialog_h1_canceldownload),
+            description = stringResource(R.string.maps_downloaded_dialog_body_youcanalwaysdownload, mapName),
+            confirmText = stringResource(R.string.common_dialog_button_canceldownload),
+            cancelText = stringResource(R.string.common_dialog_button_back),
+            onConfirm = onCancelDownload,
+            onCancel = onKeepMap,
+        ),
         modifier = modifier,
-    ) {
-        VerticalConfirmationDialog.PrimaryButton(
-            label = stringResource(R.string.common_dialog_button_canceldownload),
-            onClick = onCancelDownload
-        )
-
-        VerticalConfirmationDialog.SecondaryButton(
-            label = stringResource(R.string.common_dialog_button_back),
-            onClick = onKeepMap
-        )
-    }
+    )
 }
 
 @Preview

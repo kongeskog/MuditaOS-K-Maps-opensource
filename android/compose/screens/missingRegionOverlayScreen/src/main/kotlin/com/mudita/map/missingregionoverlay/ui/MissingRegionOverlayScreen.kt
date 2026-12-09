@@ -1,41 +1,35 @@
 package com.mudita.map.missingregionoverlay.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mudita.download.repository.models.DownloadItem
 import com.mudita.download.service.bindDownloadService
 import com.mudita.download.ui.DownloadItemAction
+import com.mudita.download.ui.components.DownloadHeader
 import com.mudita.download.ui.components.DownloadItem
 import com.mudita.download.ui.dialogs.CancelDownloadDialog
 import com.mudita.download.ui.dialogs.ConnectionErrorDialog
 import com.mudita.download.ui.dialogs.MemoryErrorDialog
-import com.mudita.kompakt.commonUi.KompaktTypography500
-import com.mudita.kompakt.commonUi.KompaktTypography900
-import com.mudita.kompakt.commonUi.colorBlack
-import com.mudita.kompakt.commonUi.colorWhite
+import com.mudita.kompakt.commonUi.components.button.KompaktButtonAttributes
+import com.mudita.kompakt.commonUi.components.button.KompaktSecondaryButton
 import com.mudita.map.common.R.drawable
 import com.mudita.map.common.components.ErrorBottomSheet
-import com.mudita.map.common.components.VerticalConfirmationDialog
+import com.mudita.map.common.components.MapBottomSheet
 import com.mudita.map.common.download.DownloadProgress
 import com.mudita.map.common.download.DownloadingState
-import com.mudita.map.common.ui.dividerThicknessMedium
 import com.mudita.map.common.utils.firstNotNull
 import com.mudita.maps.frontitude.R.string
 import kotlinx.coroutines.flow.filterNotNull
@@ -50,7 +44,7 @@ fun MissingRegionOverlayScreen(
     val viewModel: MissingMapOverlayViewModel = hiltViewModel()
     viewModel.setMissingRegion(missingRegion)
 
-    val state: MissingMapInfoState = viewModel.missingMapInfoState.collectAsState().value
+    val state = viewModel.missingMapInfoState.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.RESUMED).value
     val downloadItem = state.downloadItem
     val downloadItemAction = state.downloadItemAction
     val errorType = state.errorType
@@ -65,11 +59,14 @@ fun MissingRegionOverlayScreen(
     }
 
     DisposableEffect(missingRegion) {
-        onDispose { viewModel.clearMissingMapInfo() }
+        onDispose {
+            viewModel.dismissError()
+            viewModel.clearMissingMapInfo()
+        }
     }
 
     Box(modifier = modifier) {
-        if (downloadItem != null) {
+        if (downloadItem != null && errorType == null) {
             if (state.downloadingState == DownloadingState.Default) {
                 IdleContent(
                     downloadItem = downloadItem,
@@ -81,6 +78,7 @@ fun MissingRegionOverlayScreen(
                     downloadItem = downloadItem,
                     state = state,
                     onDownloadItemClick = viewModel::onDownloadItemClick,
+                    onCancelClick = onDismissRequest,
                 )
             }
         }
@@ -111,7 +109,7 @@ fun MissingRegionOverlayScreen(
                                 .tryResumeDownload(downloadItemAction.item)
                         }
                     },
-                    onCancelDownloadClick = {
+                    onCancelClick = {
                         viewModel.cancelDownload()
                         coroutineScope.launch {
                             downloadService.firstNotNull().cancelDownload(downloadItemAction.item)
@@ -148,7 +146,7 @@ fun MissingRegionOverlayScreen(
                     modifier = Modifier.align(Alignment.BottomCenter),
                     title = stringResource(errorType.titleRes),
                     desc = stringResource(errorType.descriptionRes),
-                    onCancelClick = { viewModel.dismissError() },
+                    onCloseClick = onDismissRequest,
                 )
         }
     }
@@ -161,7 +159,7 @@ private fun IdleContent(
     onCancelClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    VerticalConfirmationDialog(
+    MapBottomSheet(
         title = stringResource(string.maps_mapview_dialog_h1_missingregionmap),
         description = stringResource(
             string.maps_common_error_body_downloadtheregionmaptosee,
@@ -170,8 +168,10 @@ private fun IdleContent(
         onCloseClick = onCancelClick,
         modifier = modifier,
     ) {
-        VerticalConfirmationDialog.SecondaryButton(
-            label = stringResource(string.maps_search_dialog_button_downloadregion),
+        KompaktSecondaryButton(
+            modifier = Modifier.fillMaxWidth(),
+            attributes = KompaktButtonAttributes.Large,
+            text = stringResource(string.maps_search_dialog_button_downloadregion),
             onClick = { onDownloadItemClick(downloadItem, DownloadingState.Default) },
             iconResId = drawable.ic_download,
         )
@@ -184,34 +184,14 @@ private fun DownloadContent(
     state: MissingMapInfoState,
     modifier: Modifier = Modifier,
     onDownloadItemClick: (DownloadItem, DownloadingState) -> Unit,
+    onCancelClick: () -> Unit,
 ) {
-    Column(
-        modifier = modifier
-            .background(colorWhite)
-            .padding(top = dividerThicknessMedium)
-            .background(colorBlack)
-            .padding(top = dividerThicknessMedium)
-            .background(colorWhite)
-            .clickable(enabled = false) { },
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, top = 13.dp, end = 12.dp, bottom = 12.dp)
-        ) {
-            Text(
-                text = downloadItem.name,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = KompaktTypography900.titleMedium,
-            )
-            Text(
-                text = downloadItem.size,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = KompaktTypography500.labelSmall,
-            )
-        }
+    MapBottomSheet(modifier = modifier) {
+        DownloadHeader(
+            title = downloadItem.name,
+            subtitle = downloadItem.size,
+            onCloseClick = onCancelClick,
+        )
 
         DownloadItem(
             downloadingState = state.downloadingState,
@@ -229,7 +209,7 @@ private fun DownloadContent(
 @Preview
 private fun MissingRegionOverlayIdlePreview() {
     IdleContent(
-        downloadItem = DownloadItem("West Pomeranian Voivodeship", "", "", "123 MB", ""),
+        downloadItem = DownloadItem("id", "West Pomeranian Voivodeship", "", "", "123 MB", ""),
         onDownloadItemClick = { _, _ -> },
         onCancelClick = {},
     )
@@ -241,6 +221,7 @@ private fun MissingRegionDownloadBottomSheetPreview(state: MissingMapInfoState) 
         downloadItem = state.downloadItem!!,
         state = state,
         onDownloadItemClick = { _, _ -> },
+        onCancelClick = {},
     )
 }
 
@@ -249,7 +230,7 @@ private fun MissingRegionDownloadBottomSheetPreview(state: MissingMapInfoState) 
 private fun MissingRegionDownloadingBottomSheetPreview() {
     MissingRegionDownloadBottomSheetPreview(
         MissingMapInfoState(
-            downloadItem = DownloadItem("West Pomeranian Voivodeship", "", "", "123 MB", ""),
+            downloadItem = DownloadItem("id", "West Pomeranian Voivodeship", "", "", "123 MB", ""),
             downloadingState = DownloadingState.Downloading,
             downloadProgress = DownloadProgress(50.0, 134.0)
         ),
@@ -261,7 +242,7 @@ private fun MissingRegionDownloadingBottomSheetPreview() {
 private fun MissingRegionDownloadErrorBottomSheetPreview() {
     MissingRegionDownloadBottomSheetPreview(
         MissingMapInfoState(
-            downloadItem = DownloadItem("West Pomeranian Voivodeship", "", "", "123 MB", ""),
+            downloadItem = DownloadItem("id", "West Pomeranian Voivodeship", "", "", "123 MB", ""),
             downloadingState = DownloadingState.ErrorState.MemoryNotEnough,
             downloadProgress = DownloadProgress(50.0, 20.0)
         ),

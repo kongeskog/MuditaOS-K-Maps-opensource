@@ -168,15 +168,20 @@ public class CachedOsmandIndexes {
       OsmandIndex.FileIndex found = useStoredIndex ? this.getFileIndex(f, false) : null;
       BinaryMapIndexReader reader = null;
       RandomAccessFile mf = new RandomAccessFile(f.getPath(), "r");
-      if (found == null) {
-         long val = System.currentTimeMillis();
-         reader = new BinaryMapIndexReader(mf, f);
-         found = this.addToCache(reader, f);
-         if (this.log.isDebugEnabled()) {
-            this.log.debug("Initializing db " + f.getAbsolutePath() + " " + (System.currentTimeMillis() - val) + "ms");
+      try {
+         if (found == null) {
+            long val = System.currentTimeMillis();
+            reader = new BinaryMapIndexReader(mf, f);
+            found = this.addToCache(reader, f);
+            if (this.log.isDebugEnabled()) {
+               this.log.debug("Initializing db " + f.getAbsolutePath() + " " + (System.currentTimeMillis() - val) + "ms");
+            }
+         } else {
+            reader = this.initReaderFromFileIndex(found, mf, f);
          }
-      } else {
-         reader = this.initReaderFromFileIndex(found, mf, f);
+      } catch (IOException e) {
+         try { mf.close(); } catch (IOException ignored) {}
+         throw e;
       }
 
       return reader;

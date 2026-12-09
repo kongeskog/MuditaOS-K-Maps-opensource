@@ -50,6 +50,7 @@ import net.osmand.plus.plugins.PluginsHelper;
 import net.osmand.plus.render.MapRenderRepositories;
 import net.osmand.plus.render.NativeOsmandLibrary;
 import net.osmand.plus.render.RendererRegistry;
+import net.osmand.plus.resources.AsyncLoadingThread.MapLoadListener;
 import net.osmand.plus.resources.AsyncLoadingThread.MapLoadRequest;
 import net.osmand.plus.resources.AsyncLoadingThread.OnMapLoadedListener;
 import net.osmand.plus.resources.AsyncLoadingThread.TileLoadDownloadRequest;
@@ -81,12 +82,12 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -115,13 +116,46 @@ public class ResourceManager {
 	private List<MapTileLayerSize> mapTileLayerSizes = new ArrayList<>();
 
 	private final OsmandApplication context;
-	private final List<ResourceListener> resourceListeners = new ArrayList<>();
+	private final CopyOnWriteArrayList<ResourceListener> resourceListeners = new CopyOnWriteArrayList<>();
 
 	private boolean reloadingIndexes;
 
 	public interface ResourceListener {
-		void onMapsIndexed();
-		void onMapClosed(String fileName);
+		/**
+		 * @param changedFileNames names of files that were added in this indexing pass.
+		 *                         Empty set means a full re-index (e.g. app start) —
+		 *                         callers should treat this as "unknown changes, always refresh".
+		 */
+		void onMapsIndexed(@NonNull Set<String> changedFileNames);
+
+		/**
+		 * @param fileBounds lat/lon bounds (left, top, right, bottom) of the closed file,
+		 *                   or {@code null} if the file had no map data.
+		 */
+		void onMapClosed(String fileName, @Nullable QuadRect fileBounds);
+	}
+
+	/**
+	 * Returns the lat/lon bounding box of the map data contained in {@code reader},
+	 * or {@code null} if the reader is null or contains no map indexes.
+	 * Unions all MapRoot bounds across all MapIndexes, matching the behaviour of
+	 * {@link BinaryMapIndexReader#containsMapData(int, int, int, int, int)}.
+	 */
+	@Nullable
+	private static QuadRect extractMapBounds(@Nullable BinaryMapIndexReader reader) {
+		if (reader == null || !reader.containsMapData()) return null;
+		double left = Double.MAX_VALUE, right = -Double.MAX_VALUE;
+		double top = -Double.MAX_VALUE, bottom = Double.MAX_VALUE;
+		for (BinaryMapIndexReader.MapIndex mapIndex : reader.getMapIndexes()) {
+			for (BinaryMapIndexReader.MapRoot root : mapIndex.getRoots()) {
+				left   = Math.min(left,   MapUtils.get31LongitudeX(root.getLeft()));
+				right  = Math.max(right,  MapUtils.get31LongitudeX(root.getRight()));
+				top    = Math.max(top,    MapUtils.get31LatitudeY(root.getTop()));
+				bottom = Math.min(bottom, MapUtils.get31LatitudeY(root.getBottom()));
+			}
+		}
+		if (left == Double.MAX_VALUE) return null;
+		return new QuadRect(left, top, right, bottom);
 	}
 
 	// Indexes
@@ -234,6 +268,7 @@ public class ResourceManager {
 	}
 
 	protected final Map<String, BinaryMapReaderResource> fileReaders = new ConcurrentHashMap<>();
+	protected final Map<String, QuadRect> fileReaderBounds = new ConcurrentHashMap<>();
 
 	protected final Map<String, RegionAddressRepository> addressMap = new ConcurrentHashMap<>();
 	protected final Map<String, AmenityIndexRepository> amenityRepositories = new ConcurrentHashMap<>();
@@ -252,6 +287,8 @@ public class ResourceManager {
 	protected final MapTileDownloader tileDownloader;
 
 	public final AsyncLoadingThread asyncLoadingThread = new AsyncLoadingThread(this);
+
+	private final List<MapLoadListener> mapLoadListeners = new CopyOnWriteArrayList<>();
 
 	private final HandlerThread renderingBufferImageThread;
 
@@ -567,7 +604,7 @@ public class ResourceManager {
 
 
 	public List<String> indexVoiceFiles(@Nullable IProgress progress) {
-		File file = context.getAppPath(VOICE_INDEX_DIR);
+		File file = context.getLocalAppPath(VOICE_INDEX_DIR);
 		file.mkdirs();
 		List<String> warnings = new ArrayList<>();
 		if (file.exists() && file.canRead()) {
@@ -590,7 +627,7 @@ public class ResourceManager {
 	}
 
 	public List<String> indexFontFiles(@Nullable IProgress progress) {
-		File file = context.getAppPath(IndexConstants.FONT_INDEX_DIR);
+		File file = context.getLocalAppPath(IndexConstants.FONT_INDEX_DIR);
 		file.mkdirs();
 		List<String> warnings = new ArrayList<>();
 		if (file.exists() && file.canRead()) {
@@ -621,7 +658,7 @@ public class ResourceManager {
 	public void copyMissingJSAssets() {
 		try {
 			List<AssetEntry> assets = DownloadOsmandIndexesHelper.getBundledAssets(context.getAssets());
-			File appPath = context.getAppPath(null);
+			File appPath = context.getLocalAppPath(null);
 			if (appPath.canWrite()) {
 				for (AssetEntry asset : assets) {
 					File jsFile = new File(appPath, asset.destination);
@@ -699,7 +736,7 @@ public class ResourceManager {
 			boolean versionChanged = !fv.equalsIgnoreCase(settings.PREVIOUS_INSTALLED_VERSION.get());
 			boolean overwrite = versionChanged || forceUpdate;
 			if (overwrite || forceCheck) {
-				File appDataDir = context.getAppPath(null);
+				File appDataDir = context.getLocalAppPath(null);
 				appDataDir.mkdirs();
 				if (appDataDir.canWrite()) {
 					try {
@@ -873,27 +910,46 @@ public class ResourceManager {
 		}
 	}
 
+	/**
+	 * Scans SD card paths for map files not yet registered and indexes them incrementally,
+	 * avoiding {@code clearAllResources()}. Called on SD card mount instead of a full rebuild.
+	 */
+	public void reindexSDCardFilesAsync(@Nullable IProgress progress, @Nullable ReloadIndexesListener listener) {
+		reloadIndexesSingleThreadExecutor.execute(() -> {
+			List<StorageItem> items = getExternalStorageItems();
+			if (items.size() < 2) {
+				if (listener != null) context.runInUIThread(() -> listener.reloadIndexesFinished(Collections.emptyList()));
+				return;
+			}
+			File appLocalPath = new File(items.get(0).getDirectory());
+			File sdPath = new File(items.get(1).getDirectory());
+			File roadsSdPath = context.getMapPath(appLocalPath, IndexConstants.ROADS_INDEX_DIR);
+			ArrayList<File> files = new ArrayList<>();
+			collectStorageMapFiles(sdPath, roadsSdPath, files);
+			files.removeIf(f -> fileReaders.containsKey(f.getName()));
+			List<String> warnings;
+			if (files.isEmpty()) {
+				warnings = Collections.emptyList();
+			} else {
+				warnings = indexingMaps(progress, files);
+			}
+			if (listener != null) {
+				final List<String> finalWarnings = warnings;
+				context.runInUIThread(() -> listener.reloadIndexesFinished(finalWarnings));
+			}
+		});
+	}
+
 	public List<String> indexingMaps(@Nullable IProgress progress) {
 		return indexingMaps(progress, Collections.emptyList());
 	}
 
-	private ArrayList<File> getUniqueFiles(List<File> fileList) {
-		Map<String, File> uniqueFilesMap = new HashMap<>();
-
-		for (File file : fileList) {
-			String fileName = file.getName();
-			if (!uniqueFilesMap.containsKey(fileName) || file.lastModified() > Objects.requireNonNull(uniqueFilesMap.get(fileName)).lastModified()) {
-				uniqueFilesMap.put(fileName, file);
-			}
-		}
-
-		return new ArrayList<>(uniqueFilesMap.values());
-	}
-
 	public List<String> indexingMaps(@Nullable IProgress progress, @NonNull List<File> filesToReindex) {
-		DataStorageHelper storageHelper = new DataStorageHelper(context);
-		List<StorageItem> externalStorageItems = storageHelper.getStorageItems();
-		externalStorageItems.removeIf(i -> i.getType() != 1);
+		// Incremental path: all files are new — skip full renderer rebuild
+		if (!filesToReindex.isEmpty() && filesToReindex.stream().noneMatch(f -> fileReaders.containsKey(f.getName()))) {
+			return indexFilesIncremental(filesToReindex, progress);
+		}
+		List<StorageItem> externalStorageItems = getExternalStorageItems();
 		long val = System.currentTimeMillis();
 		ArrayList<File> files = new ArrayList<>();
 		//Local
@@ -901,40 +957,13 @@ public class ResourceManager {
 		File roadsPath = context.getMapPath(appLocalPath, IndexConstants.ROADS_INDEX_DIR);
 		roadsPath.mkdirs();
 
-		collectFiles(appLocalPath, IndexConstants.BINARY_MAP_INDEX_EXT, files);
-		renameRoadsFiles(files, roadsPath);
-		collectFiles(roadsPath, IndexConstants.BINARY_MAP_INDEX_EXT, files);
-		if (Version.isPaidVersion()) {
-			collectFiles(context.getMapPath(appLocalPath, IndexConstants.WIKI_INDEX_DIR), IndexConstants.BINARY_MAP_INDEX_EXT, files);
-			collectFiles(context.getMapPath(appLocalPath, IndexConstants.WIKIVOYAGE_INDEX_DIR), IndexConstants.BINARY_TRAVEL_GUIDE_MAP_INDEX_EXT, files);
-		} else {
-			collectFiles(context.getMapPath(appLocalPath, IndexConstants.WIKIVOYAGE_INDEX_DIR), DEFAULT_WIKIVOYAGE_TRAVEL_OBF, files);
-		}
-		collectFiles(context.getMapPath(appLocalPath, IndexConstants.SRTM_INDEX_DIR), IndexConstants.BINARY_MAP_INDEX_EXT, files);
-		collectFiles(context.getMapPath(appLocalPath, IndexConstants.NAUTICAL_INDEX_DIR), IndexConstants.BINARY_DEPTH_MAP_INDEX_EXT, files);
-
-		changesManager.collectChangesFiles(context.getMapPath(appLocalPath, IndexConstants.LIVE_INDEX_DIR), IndexConstants.BINARY_MAP_INDEX_EXT, files);
+		collectStorageMapFiles(appLocalPath, roadsPath, files);
 
 		// SD card if available
-
 		if (externalStorageItems.size() > 1) {
 			File appSdCardPath = new File(externalStorageItems.get(1).getDirectory());
 			File roadsSdCardPath = context.getMapPath(appLocalPath, IndexConstants.ROADS_INDEX_DIR);
-			roadsPath.mkdirs();
-
-			collectFiles(appSdCardPath, IndexConstants.BINARY_MAP_INDEX_EXT, files);
-			renameRoadsFiles(files, roadsSdCardPath);
-			collectFiles(roadsSdCardPath, IndexConstants.BINARY_MAP_INDEX_EXT, files);
-			if (Version.isPaidVersion()) {
-				collectFiles(context.getMapPath(appSdCardPath, IndexConstants.WIKI_INDEX_DIR), IndexConstants.BINARY_MAP_INDEX_EXT, files);
-				collectFiles(context.getMapPath(appSdCardPath, IndexConstants.WIKIVOYAGE_INDEX_DIR), IndexConstants.BINARY_TRAVEL_GUIDE_MAP_INDEX_EXT, files);
-			} else {
-				collectFiles(context.getMapPath(appSdCardPath, IndexConstants.WIKIVOYAGE_INDEX_DIR), DEFAULT_WIKIVOYAGE_TRAVEL_OBF, files);
-			}
-			collectFiles(context.getMapPath(appSdCardPath, IndexConstants.SRTM_INDEX_DIR), IndexConstants.BINARY_MAP_INDEX_EXT, files);
-			collectFiles(context.getMapPath(appSdCardPath, IndexConstants.NAUTICAL_INDEX_DIR), IndexConstants.BINARY_DEPTH_MAP_INDEX_EXT, files);
-
-			changesManager.collectChangesFiles(context.getMapPath(appSdCardPath, IndexConstants.LIVE_INDEX_DIR), IndexConstants.BINARY_MAP_INDEX_EXT, files);
+			collectStorageMapFiles(appSdCardPath, roadsSdCardPath, files);
 		}
 		File worldBasemap = new File(appLocalPath,"World_basemap_mini.obf");
 		if (!worldBasemap.exists()) {
@@ -952,16 +981,11 @@ public class ResourceManager {
 		files = getUniqueFiles(files);
 		Collections.sort(files, Algorithms.getFileVersionComparator());
 		List<String> warnings = new ArrayList<>();
+		Set<String> previousFileNames = new HashSet<>(fileReaders.keySet());
 		renderer.clearAllResources();
-		CachedOsmandIndexes cachedOsmandIndexes = new CachedOsmandIndexes();
+		fileReaderBounds.clear();
 		File indCache = context.getMapPath(appLocalPath, INDEXES_CACHE);
-		if (indCache.exists()) {
-			try {
-				cachedOsmandIndexes.readFromFile(indCache, CachedOsmandIndexes.VERSION);
-			} catch (Exception e) {
-				log.error(e.getMessage(), e);
-			}
-		}
+		CachedOsmandIndexes cachedOsmandIndexes = loadIndexCache(indCache);
 		File liveDir = context.getMapPath(appLocalPath, IndexConstants.LIVE_INDEX_DIR);
 		depthContours = false;
 		File worldBasemapStd = null;
@@ -997,90 +1021,250 @@ public class ResourceManager {
 			if (progress != null) {
 				progress.startTask(context.getString(R.string.indexing_map) + " " + fileName, -1);
 			}
-			try {
-				BinaryMapIndexReader mapReader = null;
-				try {
-					mapReader = cachedOsmandIndexes.getReader(f, !filesToReindex.contains(f));
-					if (mapReader.getVersion() != IndexConstants.BINARY_MAP_VERSION) {
-						mapReader = null;
-					}
-				} catch (IOException e) {
-					log.error(String.format("File %s could not be read", fileName), e);
-				}
-				boolean srtmMap = SrtmDownloadItem.containsSrtmExtension(fileName);
-				if (mapReader == null) {
-					warnings.add(MessageFormat.format(context.getString(R.string.version_index_is_not_supported), fileName)); //$NON-NLS-1$
-				} else {
-					if (mapReader.isBasemap()) {
-						basemapFileNames.put(fileName, fileName);
-					}
-					long dateCreated = mapReader.getDateCreated();
-					if (dateCreated == 0) {
-						dateCreated = f.lastModified();
-					}
-					if (f.getParentFile().getName().equals(liveDir.getName())) {
-						boolean toUse = changesManager.index(f, dateCreated, mapReader);
-						if (!toUse) {
-							try {
-								mapReader.close();
-							} catch (IOException e) {
-								log.error(e.getMessage(), e);
-							}
-							continue;
-						}
-					} else if (!srtmMap) {
-						changesManager.indexMainMap(f, dateCreated);
-					}
-					indexFileNames.put(fileName, dateFormat.format(dateCreated));
-					indexFiles.put(fileName, f);
-					if (!depthContours && fileName.toLowerCase().startsWith("depth_")) {
-						depthContours = true;
-					}
-					renderer.initializeNewResource(f, mapReader);
-					BinaryMapReaderResource resource = new BinaryMapReaderResource(f, mapReader);
-					if (mapReader.containsPoiData()) {
-						amenityRepositories.put(fileName, new AmenityIndexRepositoryBinary(resource, context));
-					}
-					fileReaders.put(fileName, resource);
-					if (resource.getFileName().endsWith(IndexConstants.BINARY_TRAVEL_GUIDE_MAP_INDEX_EXT)) {
-						travelRepositories.put(resource.getFileName(), resource);
-						// travel files should be indexed separately (so it's possible to turn on / off)
-						continue;
-					}
-					if (!mapReader.getRegionNames().isEmpty()) {
-						RegionAddressRepositoryBinary rarb = new RegionAddressRepositoryBinary(this, resource);
-						addressMap.put(fileName, rarb);
-					}
-					if (mapReader.hasTransportData()) {
-						transportRepositories.put(fileName, resource);
-					}
-					// disable osmc for routing temporarily due to some bugs
-					if (mapReader.containsRouteData() && (!f.getParentFile().equals(liveDir) ||
-							context.getSettings().USE_OSM_LIVE_FOR_ROUTING.get())) {
-						resource.setUseForRouting(true);
-					}
-					if (mapReader.hasTransportData() && (!f.getParentFile().equals(liveDir) ||
-							context.getSettings().USE_OSM_LIVE_FOR_PUBLIC_TRANSPORT.get())) {
-						resource.setUseForPublicTransport(true);
-					}
-				}
-			} catch (SQLiteException e) {
-				log.error("Exception reading " + f.getAbsolutePath(), e);
+			BinaryMapIndexReader mapReader = openMapReader(cachedOsmandIndexes, f, !filesToReindex.contains(f));
+			if (mapReader == null) {
 				warnings.add(MessageFormat.format(context.getString(R.string.version_index_is_not_supported), fileName));
-			} catch (OutOfMemoryError oome) {
-				log.error("Exception reading " + f.getAbsolutePath(), oome);
-				warnings.add(MessageFormat.format(context.getString(R.string.version_index_is_big_for_memory), fileName));
+			} else {
+				try {
+					registerFileIntoRepositories(f, mapReader, liveDir, dateFormat);
+				} catch (SQLiteException e) {
+					log.error("Exception reading " + f.getAbsolutePath(), e);
+					warnings.add(MessageFormat.format(context.getString(R.string.version_index_is_not_supported), fileName));
+				} catch (OutOfMemoryError oome) {
+					log.error("Exception reading " + f.getAbsolutePath(), oome);
+					warnings.add(MessageFormat.format(context.getString(R.string.version_index_is_big_for_memory), fileName));
+				}
 			}
 		}
+		processDeltaPoiTypes(amenityRepositories.values());
+		long totalDuration = System.currentTimeMillis() - val;
+		log.debug("All map files initialized " + totalDuration + " ms");
+		if (files.size() > 0) {
+			saveIndexCache(cachedOsmandIndexes, indCache);
+		}
+		backupedFileNames.clear();
+		getBackupIndexes(backupedFileNames);
+		Set<String> changedFileNames;
+		if (filesToReindex.isEmpty()) {
+			changedFileNames = Collections.emptySet();
+		} else {
+			changedFileNames = new HashSet<>(fileReaders.keySet());
+			changedFileNames.removeAll(previousFileNames);
+		}
+		notifyMapsIndexed(changedFileNames);
+		return warnings;
+	}
+
+
+	/**
+	 * Incremental path for one or more new map files: opens each file, registers it into
+	 * all repositories, and notifies listeners — without {@code clearAllResources()} or
+	 * scanning the full filesystem. All files must be absent from {@code fileReaders}.
+	 */
+	private List<String> indexFilesIncremental(@NonNull List<File> files, @Nullable IProgress progress) {
+		File appLocalPath = getLocalStoragePath();
+		File indCache = context.getMapPath(appLocalPath, INDEXES_CACHE);
+		File liveDir = context.getMapPath(appLocalPath, IndexConstants.LIVE_INDEX_DIR);
+		List<String> warnings = new ArrayList<>();
+		CachedOsmandIndexes cachedOsmandIndexes = loadIndexCache(indCache);
+		java.text.DateFormat dateFormat = getDateFormat();
+		Set<String> changedFileNames = new HashSet<>();
+		List<AmenityIndexRepository> newAmenityRepos = new ArrayList<>();
+		for (File f : files) {
+			String fileName = f.getName();
+			if (progress != null) {
+				progress.startTask(context.getString(R.string.indexing_map) + " " + fileName, -1);
+			}
+			BinaryMapIndexReader mapReader = openMapReader(cachedOsmandIndexes, f, false);
+			if (mapReader == null) {
+				warnings.add(MessageFormat.format(context.getString(R.string.version_index_is_not_supported), fileName));
+			} else {
+				try {
+					registerFileIntoRepositories(f, mapReader, liveDir, dateFormat);
+					changedFileNames.add(fileName);
+					AmenityIndexRepository repo = amenityRepositories.get(fileName);
+					if (repo != null) newAmenityRepos.add(repo);
+				} catch (SQLiteException e) {
+					log.error("Exception reading " + f.getAbsolutePath(), e);
+					warnings.add(MessageFormat.format(context.getString(R.string.version_index_is_not_supported), fileName));
+				} catch (OutOfMemoryError oome) {
+					log.error("Exception reading " + f.getAbsolutePath(), oome);
+					warnings.add(MessageFormat.format(context.getString(R.string.version_index_is_big_for_memory), fileName));
+				}
+			}
+		}
+		if (!newAmenityRepos.isEmpty()) {
+			processDeltaPoiTypes(newAmenityRepos);
+		}
+		saveIndexCache(cachedOsmandIndexes, indCache);
+		notifyMapsIndexed(changedFileNames);
+		return warnings;
+	}
+
+	/**
+	 * Returns all external storage items of type 1 (phone + SD card).
+	 * This is the canonical way to get the list of indexed storage locations.
+	 */
+	private List<StorageItem> getExternalStorageItems() {
+		DataStorageHelper storageHelper = new DataStorageHelper(context);
+		List<StorageItem> items = storageHelper.getStorageItems();
+		items.removeIf(i -> i.getType() != 1);
+		return items;
+	}
+
+	/** Returns the primary (phone) storage path. */
+	private File getLocalStoragePath() {
+		return new File(getExternalStorageItems().get(0).getDirectory());
+	}
+
+	/**
+	 * Collects all map files for a storage location (phone or SD card) into {@code files}.
+	 * Canonical per-storage scan: basemap, roads, wiki, wikivoyage, srtm, nautical, live.
+	 */
+	private void collectStorageMapFiles(@NonNull File baseDir, @NonNull File roadsDir, @NonNull ArrayList<File> files) {
+		collectFiles(baseDir, IndexConstants.BINARY_MAP_INDEX_EXT, files);
+		renameRoadsFiles(files, roadsDir);
+		collectFiles(roadsDir, IndexConstants.BINARY_MAP_INDEX_EXT, files);
+		if (Version.isPaidVersion()) {
+			collectFiles(context.getMapPath(baseDir, IndexConstants.WIKI_INDEX_DIR), IndexConstants.BINARY_MAP_INDEX_EXT, files);
+			collectFiles(context.getMapPath(baseDir, IndexConstants.WIKIVOYAGE_INDEX_DIR), IndexConstants.BINARY_TRAVEL_GUIDE_MAP_INDEX_EXT, files);
+		} else {
+			collectFiles(context.getMapPath(baseDir, IndexConstants.WIKIVOYAGE_INDEX_DIR), DEFAULT_WIKIVOYAGE_TRAVEL_OBF, files);
+		}
+		collectFiles(context.getMapPath(baseDir, IndexConstants.SRTM_INDEX_DIR), IndexConstants.BINARY_MAP_INDEX_EXT, files);
+		collectFiles(context.getMapPath(baseDir, IndexConstants.NAUTICAL_INDEX_DIR), IndexConstants.BINARY_DEPTH_MAP_INDEX_EXT, files);
+		changesManager.collectChangesFiles(context.getMapPath(baseDir, IndexConstants.LIVE_INDEX_DIR), IndexConstants.BINARY_MAP_INDEX_EXT, files);
+	}
+
+	private ArrayList<File> getUniqueFiles(List<File> fileList) {
+		Map<String, File> uniqueFilesMap = new HashMap<>();
+
+		for (File file : fileList) {
+			String fileName = file.getName();
+			if (!uniqueFilesMap.containsKey(fileName) || file.lastModified() > Objects.requireNonNull(uniqueFilesMap.get(fileName)).lastModified()) {
+				uniqueFilesMap.put(fileName, file);
+			}
+		}
+
+		return new ArrayList<>(uniqueFilesMap.values());
+	}
+
+	/** Loads the index cache from disk, or returns an empty cache if absent or unreadable. */
+	private CachedOsmandIndexes loadIndexCache(@NonNull File indCache) {
+		CachedOsmandIndexes cache = new CachedOsmandIndexes();
+		if (indCache.exists()) {
+			try {
+				cache.readFromFile(indCache, CachedOsmandIndexes.VERSION);
+			} catch (Exception e) {
+				log.error(e.getMessage(), e);
+			}
+		}
+		return cache;
+	}
+
+	/** Saves the index cache to disk, silently skipping if the file is not writable. */
+	private void saveIndexCache(@NonNull CachedOsmandIndexes cache, @NonNull File indCache) {
+		if (!indCache.exists() || indCache.canWrite()) {
+			try {
+				cache.writeToFile(indCache);
+			} catch (Exception e) {
+				log.error("Index file could not be written", e);
+			}
+		}
+	}
+
+	/**
+	 * Opens a map reader for {@code f} and validates its version.
+	 * Returns {@code null} and logs if the file cannot be read or has wrong version.
+	 */
+	@Nullable
+	private BinaryMapIndexReader openMapReader(
+			@NonNull CachedOsmandIndexes cache, @NonNull File f, boolean useCache) {
+		try {
+			BinaryMapIndexReader reader = cache.getReader(f, useCache);
+			return reader.getVersion() == IndexConstants.BINARY_MAP_VERSION ? reader : null;
+		} catch (IOException e) {
+			log.error(String.format("File %s could not be read", f.getName()), e);
+			return null;
+		}
+	}
+
+	/**
+	 * Registers a single file into all in-memory repositories. Called from both the
+	 * full-rebuild loop in {@link #indexingMaps} and the incremental single-file path.
+	 * Returns without effect if changesManager rejects the file (closes the reader).
+	 */
+	private void registerFileIntoRepositories(
+			@NonNull File f, @NonNull BinaryMapIndexReader mapReader,
+			@NonNull File liveDir, @NonNull java.text.DateFormat dateFormat) {
+		String fileName = f.getName();
+		boolean srtmMap = SrtmDownloadItem.containsSrtmExtension(fileName);
+		if (mapReader.isBasemap()) {
+			basemapFileNames.put(fileName, fileName);
+		}
+		long dateCreated = mapReader.getDateCreated();
+		if (dateCreated == 0) {
+			dateCreated = f.lastModified();
+		}
+		if (f.getParentFile().getName().equals(liveDir.getName())) {
+			boolean toUse = changesManager.index(f, dateCreated, mapReader);
+			if (!toUse) {
+				try {
+					mapReader.close();
+				} catch (IOException e) {
+					log.error(e.getMessage(), e);
+				}
+				return;
+			}
+		} else if (!srtmMap) {
+			changesManager.indexMainMap(f, dateCreated);
+		}
+		indexFileNames.put(fileName, dateFormat.format(dateCreated));
+		indexFiles.put(fileName, f);
+		if (!depthContours && fileName.toLowerCase().startsWith("depth_")) {
+			depthContours = true;
+		}
+		renderer.initializeNewResource(f, mapReader);
+		BinaryMapReaderResource resource = new BinaryMapReaderResource(f, mapReader);
+		if (mapReader.containsPoiData()) {
+			amenityRepositories.put(fileName, new AmenityIndexRepositoryBinary(resource, context));
+		}
+		fileReaders.put(fileName, resource);
+		QuadRect bounds = extractMapBounds(mapReader);
+		if (bounds != null) fileReaderBounds.put(fileName, bounds);
+		if (resource.getFileName().endsWith(IndexConstants.BINARY_TRAVEL_GUIDE_MAP_INDEX_EXT)) {
+			travelRepositories.put(resource.getFileName(), resource);
+			return;
+		}
+		if (!mapReader.getRegionNames().isEmpty()) {
+			addressMap.put(fileName, new RegionAddressRepositoryBinary(this, resource));
+		}
+		if (mapReader.hasTransportData()) {
+			transportRepositories.put(fileName, resource);
+		}
+		// disable osmc for routing temporarily due to some bugs
+		if (mapReader.containsRouteData() && (!f.getParentFile().equals(liveDir) ||
+				context.getSettings().USE_OSM_LIVE_FOR_ROUTING.get())) {
+			resource.setUseForRouting(true);
+		}
+		if (mapReader.hasTransportData() && (!f.getParentFile().equals(liveDir) ||
+				context.getSettings().USE_OSM_LIVE_FOR_PUBLIC_TRANSPORT.get())) {
+			resource.setUseForPublicTransport(true);
+		}
+	}
+
+	/**
+	 * Applies any POI type deltas from the given repositories to the global POI type registry.
+	 * Called after indexing to register new POI categories introduced by newly added map files.
+	 */
+	private void processDeltaPoiTypes(@NonNull Collection<? extends AmenityIndexRepository> repos) {
 		Map<PoiCategory, Map<String, PoiType>> toAddPoiTypes = new HashMap<>();
-		for (AmenityIndexRepository repo : amenityRepositories.values()) {
+		for (AmenityIndexRepository repo : repos) {
 			Map<String, List<String>> categories = ((AmenityIndexRepositoryBinary) repo).getDeltaPoiCategories();
 			if (!categories.isEmpty()) {
 				for (Map.Entry<String, List<String>> entry : categories.entrySet()) {
 					PoiCategory poiCategory = context.getPoiTypes().getPoiCategoryByName(entry.getKey(), true);
-					if (!toAddPoiTypes.containsKey(poiCategory)) {
-						toAddPoiTypes.put(poiCategory, new TreeMap<>());
-					}
+					toAddPoiTypes.computeIfAbsent(poiCategory, k -> new TreeMap<>());
 					Map<String, PoiType> poiTypes = toAddPoiTypes.get(poiCategory);
 					if (poiTypes != null) {
 						for (String s : entry.getValue()) {
@@ -1094,26 +1278,16 @@ public class ResourceManager {
 				}
 			}
 		}
-		Iterator<Entry<PoiCategory, Map<String, PoiType>>> it = toAddPoiTypes.entrySet().iterator();
-		while (it.hasNext()) {
-			Entry<PoiCategory, Map<String, PoiType>> next = it.next();
-			PoiCategory category = next.getKey();
-			category.addExtraPoiTypes(next.getValue());
+		for (Map.Entry<PoiCategory, Map<String, PoiType>> entry : toAddPoiTypes.entrySet()) {
+			entry.getKey().addExtraPoiTypes(entry.getValue());
 		}
-		log.debug("All map files initialized " + (System.currentTimeMillis() - val) + " ms");
-		if (files.size() > 0 && (!indCache.exists() || indCache.canWrite())) {
-			try {
-				cachedOsmandIndexes.writeToFile(indCache);
-			} catch (Exception e) {
-				log.error("Index file could not be written", e);
-			}
-		}
-		backupedFileNames.clear();
-		getBackupIndexes(backupedFileNames);
+	}
+
+	/** Notifies all resource listeners that maps have been indexed and logs the pipeline event. */
+	private void notifyMapsIndexed(@NonNull Set<String> changedFileNames) {
 		for (ResourceListener l : resourceListeners) {
-			l.onMapsIndexed();
+			l.onMapsIndexed(changedFileNames);
 		}
-		return warnings;
 	}
 
 	public List<String> getTravelRepositoryNames() {
@@ -1180,7 +1354,8 @@ public class ResourceManager {
 				if (fileName.endsWith(IndexConstants.BINARY_TRAVEL_GUIDE_MAP_INDEX_EXT)) {
 					continue;
 				}
-			} else if (!context.getTravelRendererHelper().getFileVisibilityProperty(fileName).get()) {
+			} else if (context.getTravelRendererHelper() != null
+					&& !context.getTravelRendererHelper().getFileVisibilityProperty(fileName).get()) {
 				continue;
 			}
 			AmenityIndexRepository r = amenityRepositories.get(fileName);
@@ -1413,13 +1588,34 @@ public class ResourceManager {
 		return renderer.updateMapIsNeeded(rotatedTileBox, drawSettings);
 	}
 
-	public void updateRendererMap(@NonNull RotatedTileBox tileBox) {
-		updateRendererMap(tileBox, null, false);
-	}
-
 	public void updateRendererMap(@NonNull RotatedTileBox tileBox, @Nullable OnMapLoadedListener listener, boolean forceLoadMap) {
 		renderer.interruptLoadingMap();
-		asyncLoadingThread.requestToLoadMap(new MapLoadRequest(tileBox, listener, forceLoadMap));
+		asyncLoadingThread.requestToLoadMap(new MapLoadRequest(tileBox, new MapLoadListener() {
+			@Override
+			public void onMapLoadStarted(@NonNull RotatedTileBox tileBox) {
+				for (MapLoadListener listener : mapLoadListeners) {
+					listener.onMapLoadStarted(tileBox);
+				}
+			}
+
+			@Override
+			public void onMapLoadFinished(boolean interrupted) {
+				if (listener != null) {
+					listener.onMapLoaded(interrupted);
+				}
+				for (MapLoadListener listener : mapLoadListeners) {
+					listener.onMapLoadFinished(interrupted);
+				}
+			}
+		}, forceLoadMap));
+	}
+
+	public void addMapLoadListener(MapLoadListener listener) {
+		mapLoadListeners.add(listener);
+	}
+
+	public void removeMapLoadListener(MapLoadListener listener) {
+		mapLoadListeners.remove(listener);
 	}
 
 	public void interruptRendering() {
@@ -1434,9 +1630,15 @@ public class ResourceManager {
 		return renderer;
 	}
 
+	@Nullable
+	public QuadRect getFileBounds(@NonNull String fileName) {
+		return fileReaderBounds.get(fileName);
+	}
+
 	////////////////////////////////////////////// Closing methods ////////////////////////////////////////////////
 
 	public void closeFile(String fileName) {
+		QuadRect fileBounds = fileReaderBounds.remove(fileName);
 		amenityRepositories.remove(fileName);
 		addressMap.remove(fileName);
 		transportRepositories.remove(fileName);
@@ -1450,7 +1652,7 @@ public class ResourceManager {
 			resource.close();
 		}
 		for (ResourceListener l : resourceListeners) {
-			l.onMapClosed(fileName);
+			l.onMapClosed(fileName, fileBounds);
 		}
 	}
 
@@ -1470,6 +1672,7 @@ public class ResourceManager {
 			res.close();
 		}
 		fileReaders.clear();
+		fileReaderBounds.clear();
 	}
 
 	public BinaryMapIndexReader[] getReverseGeocodingMapFiles() {

@@ -75,6 +75,8 @@ class MapViewTrackingUtilities(
         private set
     private var drivingRegionUpdated = false
 
+    private var initialBearingApplied = false
+
     init {
         myLocation = app.locationProvider?.lastKnownLocation
         app.locationProvider?.addLocationListener(this)
@@ -183,12 +185,18 @@ class MapViewTrackingUtilities(
             if (prevLocation != null && location != null) location.time - prevLocation.time else 0
         myLocation = location
         var showViewAngle = false
+        val isFollowing = routingHelper?.isFollowingMode ?: false
 
         if (location != null) {
             locationProvider = location.provider
             if (settings?.DRIVING_REGION_AUTOMATIC?.get().toNotNull() && !drivingRegionUpdated && !app.isApplicationInitializing) {
                 drivingRegionUpdated = true
                 RoutingHelperUtils.checkAndUpdateStartLocation(app, location, true)
+            }
+
+            val wasFollowing = followingMode
+            if (isFollowing != wasFollowing) {
+                initialBearingApplied = false
             }
         }
         mapView?.let { view ->
@@ -212,10 +220,28 @@ class MapViewTrackingUtilities(
                             location.longitude
                         )
                 if (currentMapRotation == OsmandSettings.ROTATE_MAP_BEARING) {
-                    // special case when bearing equals to zero (we don't change anything)
-                    if (location.hasBearing() && location.bearing != 0f) {
-                        rotation = -location.bearing
+                    val useGpsBearing = location.hasBearing() &&
+                            location.bearing != 0f &&
+                            location.hasAccuracy() &&
+                            location.accuracy <= MAX_METERS_ACCURACY_FOR_GPS_BEARING &&
+                            location.speed > MIN_METERS_PER_SECONDS_SPEED_FOR_GPS_BEARING
+
+                    val useRouteBearing = !useGpsBearing &&
+                            isFollowing &&
+                            !initialBearingApplied
+
+                    rotation = when {
+                        useGpsBearing -> -location.bearing
+                        useRouteBearing -> {
+                            val nextRouteLoc = routingHelper.route.getNextRouteLocation(1)
+                            if (nextRouteLoc != null) -location.bearingTo(nextRouteLoc) else null
+                        }
+                        else -> null
                     }
+                    if (rotation != null) {
+                        initialBearingApplied = true
+                    }
+
                     if (rotation == null && prevLocation != null && tb != null) {
                         val distDp = tb.pixDensity * MapUtils.getDistance(
                             prevLocation,
@@ -271,7 +297,7 @@ class MapViewTrackingUtilities(
                 registerUnregisterSensor(location, false)
             }
             isShowViewAngle = showViewAngle
-            followingMode = routingHelper?.isFollowingMode ?: false
+            followingMode = isFollowing
             if (routePlanningMode != routingHelper?.isRoutePlanningMode) {
                 switchRoutePlanningMode()
             }
@@ -474,6 +500,8 @@ class MapViewTrackingUtilities(
         private const val AUTO_FOLLOW_MSG_ID = OsmAndConstants.UI_HANDLER_LOCATION_SERVICE + 4
         private const val MOVE_ANIMATION_TIME: Long = 500
         const val AUTO_ZOOM_DEFAULT_CHANGE_ZOOM = 4500
+        const val MIN_METERS_PER_SECONDS_SPEED_FOR_GPS_BEARING = 1.0f // ~3.6 km/h
+        const val MAX_METERS_ACCURACY_FOR_GPS_BEARING = 30.0
         fun isSmallSpeedForCompass(location: Location): Boolean {
             return !location.hasSpeed() || location.speed < 0.5
         }

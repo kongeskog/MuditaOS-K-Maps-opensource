@@ -1,11 +1,13 @@
 package com.mudita.download.repository.models
 
 data class ResourceGroup @JvmOverloads constructor(
+    override val id: String,
     val name: String,
     val groups: List<ResourceGroup> = emptyList(),
     val individualDownloadItems: List<DownloadItem> = emptyList(),
     val groupDownloadItem: DownloadItem? = null,
-    val parents: List<String> = emptyList()
+    val parents: List<String> = emptyList(),
+    val parentIds: List<String> = emptyList(),
 ) : Resource {
     val allDownloadItems: List<DownloadItem> = buildList {
         addAll(individualDownloadItems)
@@ -14,7 +16,4 @@ data class ResourceGroup @JvmOverloads constructor(
 
     val isSingleCountry: Boolean =
         allDownloadItems.map { it.fileName.substringBefore("_") }.distinct().size == 1 || groupDownloadItem != null
-
-    override val id: String
-        get() = name
 }

@@ -48,6 +48,7 @@ class RemoveDownloadEntryUseCaseImplTest {
     fun `Given download item, when removeDownloadEntryUseCase is invoked, then should call removeDownloadEntry from repository`() = runTest {
         // Given
         val downloadItem = DownloadItem(
+            id = "masovia_poland",
             name = "Mazowieckie",
             description = "297 MB",
             fileName = "Poland_mazowieckie_europe.zip",

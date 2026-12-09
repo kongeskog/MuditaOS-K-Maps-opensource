@@ -29,6 +29,7 @@ data class UiState(
     val navigationDisplayMode: NavigationDisplayMode = NavigationDisplayMode.Map,
     val isSoundEnabled: Boolean = false,
     val isNavigationBackHandlerEnabled: Boolean = false,
+    val showMenuBadge: Boolean = false,
 ) {
     val isNavigating: Boolean = screenState is ScreenState.NavigationInProgress
             || screenState is ScreenState.StopPoint
@@ -44,11 +45,10 @@ data class UiState(
 sealed class ScreenState(val amenitySearchEnabled: Boolean = false)  {
     data class Idle(val dialogType: DialogType = DialogType.None) : ScreenState(amenitySearchEnabled = true) {
         enum class DialogType {
-            None, GPSError, LocationSharing
+            None, GPSError
         }
     }
 
-    object WelcomeToMaps : ScreenState()
     data class NavigationInProgress(override val isCenterButtonVisible: Boolean) : ScreenState(), ScreenStateWithCenterButton
     data class StopPoint(val address: String, override val isCenterButtonVisible: Boolean) : ScreenState(), ScreenStateWithCenterButton
     data class DestinationReached(val address: String, override val isCenterButtonVisible: Boolean) : ScreenState(), ScreenStateWithCenterButton
@@ -58,10 +58,15 @@ sealed class ScreenState(val amenitySearchEnabled: Boolean = false)  {
         val bottomSheetType: RoutePlanningBottomSheetType,
         val missingMapsState: MissingMapsState,
         val routeCalculationState: RouteCalculationState = RouteCalculationState.NotStarted,
+        val dialogType: DialogType = DialogType.None,
     ) : ScreenState() {
         val canNavigate: Boolean = navigationItem.canNavigate() && missingMapsState is MissingMapsState.Idle
         val shouldShowNavigationModeSelection: Boolean = missingMapsState !is MissingMapsState.MissingMapsFound && routeCalculationState is RouteCalculationState.NotStarted
         val isCalculating: Boolean = routeCalculationState is RouteCalculationState.InProgress
+
+        enum class DialogType {
+            None, NavigationUnavailable
+        }
     }
 
     data class SearchResult(val searchItem: SearchItem) : ScreenState()
@@ -81,3 +86,6 @@ fun ScreenState.requiresHiddenStatusBar(): Boolean =
 interface ScreenStateWithCenterButton {
     val isCenterButtonVisible: Boolean
 }
+
+
+typealias PlanningRouteDialogType = ScreenState.PlanningRoute.DialogType

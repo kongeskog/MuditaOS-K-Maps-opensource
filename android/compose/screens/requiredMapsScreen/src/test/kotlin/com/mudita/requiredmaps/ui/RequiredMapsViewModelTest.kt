@@ -12,9 +12,10 @@ import com.mudita.download.ui.ErrorType
 import com.mudita.download.usecase.SetDownloadPausedUseCase
 import com.mudita.map.common.download.DownloadingState
 import com.mudita.map.common.utils.memory.MemoryManager
+import com.mudita.map.common.utils.network.DownloadsNetworkStatus
 import com.mudita.map.common.utils.network.NetworkManager
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.mudita.map.common.utils.network.NetworkStatus
-import com.mudita.map.common.utils.network.NetworkType
 import com.mudita.maps.data.api.Resource
 import com.mudita.requiredmaps.usecase.GetRequiredMapsUseCase
 import io.mockk.every
@@ -96,8 +97,7 @@ class RequiredMapsViewModelTest {
             val stateTurbine = viewModel.state.testIn(this)
 
             // Given
-            every { networkManager.isNetworkReachable(NetworkType.WI_FI_ONLY) } returns false
-            every { networkManager.isNetworkReachable(NetworkType.ALL) } returns false
+            every { networkManager.downloadsNetworkStatus } returns MutableStateFlow(DownloadsNetworkStatus.WifiRequired)
 
             // When
             viewModel.download(downloadItems.first())
@@ -135,8 +135,7 @@ class RequiredMapsViewModelTest {
             val stateTurbine = viewModel.state.testIn(this)
 
             // Given
-            every { networkManager.isNetworkReachable(NetworkType.WI_FI_ONLY) } returns true
-            every { networkManager.isNetworkReachable(NetworkType.ALL) } returns false
+            every { networkManager.downloadsNetworkStatus } returns MutableStateFlow(DownloadsNetworkStatus.Unavailable)
 
             // When
             viewModel.download(downloadItems.first())
@@ -156,8 +155,7 @@ class RequiredMapsViewModelTest {
             val stateTurbine = viewModel.state.testIn(this)
 
             // Given
-            every { networkManager.isNetworkReachable(NetworkType.WI_FI_ONLY) } returns true
-            every { networkManager.isNetworkReachable(NetworkType.ALL) } returns true
+            every { networkManager.downloadsNetworkStatus } returns MutableStateFlow(DownloadsNetworkStatus.Available)
             every { memoryManager.hasEnoughSpace(any()) } returns false
 
             // When
@@ -178,8 +176,7 @@ class RequiredMapsViewModelTest {
             val stateTurbine = viewModel.action.testIn(this)
 
             // Given
-            every { networkManager.isNetworkReachable(NetworkType.WI_FI_ONLY) } returns true
-            every { networkManager.isNetworkReachable(NetworkType.ALL) } returns true
+            every { networkManager.downloadsNetworkStatus } returns MutableStateFlow(DownloadsNetworkStatus.Available)
             every { memoryManager.hasEnoughSpace(any()) } returns true
 
             // When
@@ -199,8 +196,7 @@ class RequiredMapsViewModelTest {
             val state = stateTurbine.awaitItem()
 
             // Given
-            every { networkManager.isNetworkReachable(NetworkType.WI_FI_ONLY) } returns true
-            every { networkManager.isNetworkReachable(NetworkType.ALL) } returns true
+            every { networkManager.downloadsNetworkStatus } returns MutableStateFlow(DownloadsNetworkStatus.Available)
             every { memoryManager.hasEnoughSpace(any()) } returns true
 
             // When
@@ -297,8 +293,7 @@ class RequiredMapsViewModelTest {
             val viewModel = getViewModel()
             val stateTurbine = viewModel.state.testIn(this)
 
-            every { networkManager.isNetworkReachable(NetworkType.WI_FI_ONLY) } returns true
-            every { networkManager.isNetworkReachable(NetworkType.ALL) } returns false
+            every { networkManager.downloadsNetworkStatus } returns MutableStateFlow(DownloadsNetworkStatus.Unavailable)
 
             viewModel.download(downloadItems.first())
 
@@ -377,6 +372,7 @@ class RequiredMapsViewModelTest {
     companion object {
         private val downloadItems = listOf(
             DownloadItem(
+                id = "lower-silesia_poland",
                 name = "Poland_dolnoslaskie",
                 description = "",
                 fileName = "Poland_dolnoslaskie.zip",
@@ -384,6 +380,7 @@ class RequiredMapsViewModelTest {
                 targetSize = "144 MB",
             ),
             DownloadItem(
+                id = "great-poland_poland",
                 name = "Poland_wielkopolskie",
                 description = "",
                 fileName = "Poland_wielkopolskie.zip",

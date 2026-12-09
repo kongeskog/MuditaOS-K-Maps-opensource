@@ -16,3 +16,5 @@ sentry_project={sentry.project}
 sentry_org={sentry.org}
 sentry_auth_token={sentry.auth.token}
 ```
+
+In the code, apart from texts from the Frontitude, there are also hardcoded texts in [values/phrases](app/res/values/phrases.xml) used for navigation POI (Points of Interest) type names.

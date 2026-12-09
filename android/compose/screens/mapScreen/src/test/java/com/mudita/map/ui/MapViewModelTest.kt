@@ -7,6 +7,8 @@ import com.mudita.map.common.enums.MapType
 import com.mudita.map.common.geocode.GeocodingAddress
 import com.mudita.map.common.geocode.GeocodingAddressNotFoundException
 import com.mudita.map.common.maps.GetMissingMapsUseCase
+import com.mudita.map.common.maps.IsMapUpdateAvailableUseCase
+import com.mudita.map.common.maps.OnMapClosedUseCase
 import com.mudita.map.common.maps.OnMapsReIndexedUseCase
 import com.mudita.map.common.model.MyPlaceItem
 import com.mudita.map.common.model.SearchItem
@@ -18,10 +20,10 @@ import com.mudita.map.common.model.navigation.getLatLons
 import com.mudita.map.common.model.routing.RoadDetails
 import com.mudita.map.common.model.routing.RouteDirectionInfo
 import com.mudita.map.common.navigation.IntermediatePointReachedUseCase
-import com.mudita.map.common.navigation.StopVoiceRouterUseCase
+import com.mudita.map.common.location.LocationServicesProvider
+import com.mudita.map.common.navigation.StopNavigationUseCase
 import com.mudita.map.common.repository.SettingsRepository
 import com.mudita.map.common.repository.geocoding.GeocodingRepository
-import com.mudita.map.common.sharedPrefs.AppFirstRunPreference
 import com.mudita.map.common.sharedPrefs.MapTypesPreference
 import com.mudita.map.common.sharedPrefs.SetMapLastKnownLocationUseCase
 import com.mudita.map.common.utils.ChangeMapRotationModeUseCase
@@ -47,7 +49,6 @@ import io.mockk.junit5.MockKExtension
 import io.mockk.justRun
 import io.mockk.mockk
 import io.mockk.verify
-import java.util.UUID
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -55,6 +56,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -65,6 +67,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import net.osmand.Location
 import net.osmand.data.LatLon
+import net.osmand.data.QuadRect
 import net.osmand.router.TurnType
 import net.osmand.router.errors.RouteCalculationError
 import org.junit.jupiter.api.AfterEach
@@ -78,6 +81,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
+import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @ExtendWith(MockKExtension::class)
@@ -90,6 +94,8 @@ class MapViewModelTest {
     @MockK
     private lateinit var mapTypesPreference: MapTypesPreference
     @MockK
+    private lateinit var isMapUpdateAvailableUseCase: IsMapUpdateAvailableUseCase
+    @MockK
     private lateinit var osmAndFormatter: OsmAndFormatter
     @MockK
     private lateinit var settingsRepository: SettingsRepository
@@ -100,21 +106,21 @@ class MapViewModelTest {
     private lateinit var intermediatePointReachedUseCase: IntermediatePointReachedUseCase
     private val intermediatePointReached = MutableSharedFlow<Int>()
     @MockK(relaxed = true)
-    private lateinit var stopVoiceRouterUseCase: StopVoiceRouterUseCase
+    private lateinit var stopNavigationUseCase: StopNavigationUseCase
     @MockK
     private lateinit var getMissingMapsUseCase: GetMissingMapsUseCase
     private lateinit var onMapsReIndexedUseCase: OnMapsReIndexedUseCase
-    private val onMapsReIndexed = MutableSharedFlow<Unit>()
+    private val onMapsReIndexed = MutableSharedFlow<Set<String>>()
+    private lateinit var onMapClosedUseCase: OnMapClosedUseCase
+    private val onMapClosed = MutableSharedFlow<OnMapClosedUseCase.Event>()
     @MockK(relaxed = true)
     private lateinit var setMapLastKnownLocationUseCase: SetMapLastKnownLocationUseCase
     @MockK(relaxed = true)
     private lateinit var changeMapRotationModeUseCase: ChangeMapRotationModeUseCase
     @MockK
     private lateinit var checkMemoryExceededUseCase: CheckMemoryExceededUseCase
-
-    private val appFirstRunPreference: AppFirstRunPreference = mockk {
-        every { isAppOpenedFirstTime() } returns false
-    }
+    @MockK
+    private lateinit var locationServicesProvider: LocationServicesProvider
 
     private val savedStateHandle = SavedStateHandle()
 
@@ -132,25 +138,31 @@ class MapViewModelTest {
             override fun invoke(): Flow<Int> = intermediatePointReached
         }
         onMapsReIndexedUseCase = object : OnMapsReIndexedUseCase {
-            override fun invoke(): Flow<Unit> = onMapsReIndexed
+            override fun invoke(): Flow<Set<String>> = onMapsReIndexed
         }
+        onMapClosedUseCase = object : OnMapClosedUseCase {
+            override fun invoke(): Flow<OnMapClosedUseCase.Event> = onMapClosed
+        }
+        every { isMapUpdateAvailableUseCase() } returns flowOf(false)
         mapViewModel = MapViewModel(
             myPlacesRepository,
             geocodingRepository,
             mapTypesPreference,
-            appFirstRunPreference,
+            isMapUpdateAvailableUseCase,
             osmAndFormatter,
             settingsRepository,
             historyRepository,
             vibrationFeedbackManager,
             savedStateHandle,
             intermediatePointReachedUseCase,
-            stopVoiceRouterUseCase,
+            stopNavigationUseCase,
             getMissingMapsUseCase,
             onMapsReIndexedUseCase,
+            onMapClosedUseCase,
             setMapLastKnownLocationUseCase,
             changeMapRotationModeUseCase,
             checkMemoryExceededUseCase,
+            locationServicesProvider,
             ioDispatcher,
         )
         coEvery { geocodingRepository.searchAddress(any()) } returns Result.failure(Exception())
@@ -165,95 +177,32 @@ class MapViewModelTest {
     }
 
     @Test
-    fun `Given the app is opened for the first time, when mapViewModel is initialized, then should change screen state to WelcomeToMaps`() = runTest {
-        // Given
-        every { appFirstRunPreference.isAppOpenedFirstTime() } returns true
-
+    fun `Given the map is opened, when mapViewModel is initialized, then should start with Idle screen state`() = runTest {
         // when
         mapViewModel = MapViewModel(
             myPlacesRepository,
             geocodingRepository,
             mapTypesPreference,
-            appFirstRunPreference,
+            isMapUpdateAvailableUseCase,
             osmAndFormatter,
             settingsRepository,
             historyRepository,
             vibrationFeedbackManager,
             savedStateHandle,
             intermediatePointReachedUseCase,
-            stopVoiceRouterUseCase,
+            stopNavigationUseCase,
             getMissingMapsUseCase,
             onMapsReIndexedUseCase,
+            onMapClosedUseCase,
             setMapLastKnownLocationUseCase,
             changeMapRotationModeUseCase,
             checkMemoryExceededUseCase,
-            ioDispatcher,
-        )
-
-        // Then
-        assertTrue(mapViewModel.uiState.value.screenState is ScreenState.WelcomeToMaps)
-    }
-
-    @Test
-    fun `Given the app was already opened before, when mapViewModel is initialized, then should not change screen state`() = runTest {
-        // Given
-        every { appFirstRunPreference.isAppOpenedFirstTime() } returns false
-
-        // when
-        mapViewModel = MapViewModel(
-            myPlacesRepository,
-            geocodingRepository,
-            mapTypesPreference,
-            appFirstRunPreference,
-            osmAndFormatter,
-            settingsRepository,
-            historyRepository,
-            vibrationFeedbackManager,
-            savedStateHandle,
-            intermediatePointReachedUseCase,
-            stopVoiceRouterUseCase,
-            getMissingMapsUseCase,
-            onMapsReIndexedUseCase,
-            setMapLastKnownLocationUseCase,
-            changeMapRotationModeUseCase,
-            checkMemoryExceededUseCase,
+            locationServicesProvider,
             ioDispatcher,
         )
 
         // Then
         assertTrue(mapViewModel.uiState.value.screenState is ScreenState.Idle)
-    }
-
-    @Test
-    fun `Given welcome screen is displayed and gps is turned on in system settings, when closeWelcomeScreen is called, then should change screen state to Idle and update preference`() = runTest {
-        // Given
-        mapViewModel.uiState.update { it.copy(screenState = ScreenState.WelcomeToMaps) }
-        justRun { appFirstRunPreference.setAppOpened() }
-
-        // When
-        mapViewModel.closeWelcomeScreen(shouldShowLocationSharingDialog = false)
-
-        // Then
-        val screenState = mapViewModel.uiState.value.screenState
-        assertTrue(screenState is ScreenState.Idle)
-        assertEquals(ScreenState.Idle.DialogType.None, (screenState as ScreenState.Idle).dialogType)
-        verify(exactly = 1) { appFirstRunPreference.setAppOpened() }
-    }
-
-    @Test
-    fun `Given welcome screen is displayed and gps is turned off in system settings, when closeWelcomeScreen is called, then should change screen state to Idle with Location Sharing dialog and update preference`() = runTest {
-        // Given
-        mapViewModel.uiState.update { it.copy(screenState = ScreenState.WelcomeToMaps) }
-        justRun { appFirstRunPreference.setAppOpened() }
-
-        // When
-        mapViewModel.closeWelcomeScreen(shouldShowLocationSharingDialog = true)
-
-        // Then
-        val screenState = mapViewModel.uiState.value.screenState
-        assertTrue(screenState is ScreenState.Idle)
-        assertEquals(ScreenState.Idle.DialogType.LocationSharing, (screenState as ScreenState.Idle).dialogType)
-        verify(exactly = 1) { appFirstRunPreference.setAppOpened() }
     }
 
     private fun startNavigation(addresses: List<String>) {
@@ -555,8 +504,10 @@ class MapViewModelTest {
 
             // When
             mapViewModel.updateNavigationProperties(0, 0, 0, routeDirections) { EMPTY_LOCATION }
+            advanceTimeBy(1201)
 
             // Then
+            coVerify(atLeast = 1) { changeMapRotationModeUseCase(mapRotationEnabled = true, isWalkingNavigation = true) }
             assertTrue(mapViewModel.uiState.value.screenState is ScreenState.NavigationInProgress)
         }
 
@@ -1876,7 +1827,7 @@ class MapViewModelTest {
             // When
             val updatedMissingMaps = listOf("a", "b")
             coEvery { getMissingMapsUseCase(any<List<LatLon>>()) } returns Result.success(updatedMissingMaps)
-            onMapsReIndexed.emit(Unit)
+            onMapsReIndexed.emit(emptySet())
 
             // Then
             screenState = mapViewModel.uiState.value.screenState
@@ -2003,24 +1954,24 @@ class MapViewModelTest {
     }
 
     @Test
-    fun `Given Idle state, when showLocationSharingDialog is called, should change state to idle and show location sharing dialog`() {
+    fun `Given Idle state with dialog, when startLocationFlow is called, should change state to non-dialog Idle`() {
         // Given
         mapViewModel.uiState.update {
             it.copy(
-                screenState = ScreenState.Idle(dialogType = ScreenState.Idle.DialogType.None)
+                screenState = ScreenState.Idle(dialogType = ScreenState.Idle.DialogType.GPSError)
             )
         }
 
         // When
-        mapViewModel.showLocationSharingDialog()
+        mapViewModel.startLocationFlow()
 
         // Then
         val screenState = mapViewModel.uiState.value.screenState as ScreenState.Idle
-        assertEquals(ScreenState.Idle.DialogType.LocationSharing, screenState.dialogType)
+        assertEquals(ScreenState.Idle.DialogType.None, screenState.dialogType)
     }
 
     @Test
-    fun `Given SearchResult state, when showLocationSharingDialog is called, should change state to idle and show location sharing dialog`() {
+    fun `Given SearchResult state, when startLocationFlow is called, should change state to idle and clear search items`() {
         // Given
         val searchItem = SearchItem(latLon = LAT_LON_START_POINT, itemType = SearchItemType.POI)
         mapViewModel.uiState.update {
@@ -2031,17 +1982,17 @@ class MapViewModelTest {
         mapViewModel.routeState.update { it.copy(searchItem = searchItem, myPlaceItem = mockk()) }
 
         // When
-        mapViewModel.showLocationSharingDialog()
+        mapViewModel.startLocationFlow()
 
         // Then
         val screenState = mapViewModel.uiState.value.screenState as ScreenState.Idle
-        assertEquals(ScreenState.Idle.DialogType.LocationSharing, screenState.dialogType)
+        assertEquals(ScreenState.Idle.DialogType.None, screenState.dialogType)
         assertNull(mapViewModel.routeState.value.searchItem)
         assertNull(mapViewModel.routeState.value.myPlaceItem)
     }
 
     @Test
-    fun `Given user is planning route, when showLocationSharingDialog is called, should deactivate navigation points and show location sharing dialog`() {
+    fun `Given user is planning route, when startLocationFlow is called, should deactivate navigation points`() {
         // Given
         val startPoint = NavigationPoint(
             latLon = LatLon(0.0, 0.0),
@@ -2086,11 +2037,11 @@ class MapViewModelTest {
         mapViewModel.routeState.update { it.copy(navigationItem = navigationItem) }
 
         // When
-        mapViewModel.showLocationSharingDialog()
+        mapViewModel.startLocationFlow()
 
         // Then
         val screenState = mapViewModel.uiState.value.screenState as ScreenState.PlanningRoute
-        assertEquals(RoutePlanningBottomSheetType.LocationSharing, screenState.bottomSheetType)
+        assertEquals(RoutePlanningBottomSheetType.NavigationPointSelection, screenState.bottomSheetType)
 
         assertFalse(screenState.navigationItem.endPoint!!.isActive)
         assertFalse(mapViewModel.routeState.value.navigationItem!!.endPoint!!.isActive)
@@ -2110,7 +2061,49 @@ class MapViewModelTest {
     }
 
     @Test
-    fun `Given location sharing request in planning route state, when closeLocationSharingDialog called, then should activate navigation points`() {
+    fun `Given Idle state, when startLocationFlow is called, should emit StartLocationFlow action`() {
+        runTest {
+            mapViewModel.action.test {
+                mapViewModel.startLocationFlow()
+                assertEquals(MapAction.StartLocationFlow, awaitItem())
+            }
+        }
+    }
+
+    @Test
+    fun `Given PlanningRoute state, when startLocationFlow is called, should emit StartLocationFlow action`() {
+        runTest {
+            // Given
+            val navigationItem = NavigationItem(
+                startPoint = NavigationPoint(latLon = LAT_LON_START_POINT, address = "", isActive = false, isActionActive = false),
+                intermediatePoints = emptyList(),
+                endPoint = NavigationPoint(latLon = LAT_LON_DESTINATION_POINT, address = "", isActive = false, isActionActive = false),
+                currentlySelectedPoint = null,
+            )
+            mapViewModel.uiState.update {
+                it.copy(
+                    screenState = ScreenState.PlanningRoute(
+                        navigationItem = navigationItem,
+                        selectedNavigationMode = NavigationModeItem.Driving,
+                        bottomSheetType = RoutePlanningBottomSheetType.NavigationModeSelection,
+                        missingMapsState = MissingMapsState.Idle,
+                    )
+                )
+            }
+            mapViewModel.routeState.update { it.copy(navigationItem = navigationItem) }
+
+            mapViewModel.action.test {
+                // When
+                mapViewModel.startLocationFlow()
+
+                // Then
+                assertEquals(MapAction.StartLocationFlow, awaitItem())
+            }
+        }
+    }
+
+    @Test
+    fun `Given location flow in planning route state, when onLocationFlowCompleted called, then should activate navigation points`() {
         runTest {
             // Given
             val start = NavigationPoint(latLon = LAT_LON_START_POINT, address = "", isActive = false, isActionActive = false)
@@ -2130,14 +2123,14 @@ class MapViewModelTest {
                     screenState = ScreenState.PlanningRoute(
                         navigationItem = navigationItem,
                         selectedNavigationMode = NavigationModeItem.Driving,
-                        bottomSheetType = RoutePlanningBottomSheetType.LocationSharing,
+                        bottomSheetType = RoutePlanningBottomSheetType.NavigationModeSelection,
                         missingMapsState = MissingMapsState.Idle,
                     )
                 )
             }
 
             // When
-            mapViewModel.closeLocationSharingDialog()
+            mapViewModel.onLocationFlowCompleted()
 
             // Then
             val screenState = mapViewModel.uiState.value.screenState as ScreenState.PlanningRoute
@@ -2148,27 +2141,6 @@ class MapViewModelTest {
             assertEquals(expectedNavigationItem, mapViewModel.routeState.value.navigationItem)
             assertEquals(expectedNavigationItem, screenState.navigationItem)
             assertEquals(RoutePlanningBottomSheetType.NavigationModeSelection, screenState.bottomSheetType)
-        }
-    }
-
-    @Test
-    fun `Given location sharing request in idle state, when closeLocationSharingDialog called, then should update state`() {
-        runTest {
-            // Given
-            mapViewModel.uiState.update {
-                it.copy(
-                    screenState = ScreenState.Idle(
-                        dialogType = ScreenState.Idle.DialogType.LocationSharing
-                    )
-                )
-            }
-
-            // When
-            mapViewModel.closeLocationSharingDialog()
-
-            // Then
-            val screenState = mapViewModel.uiState.value.screenState as ScreenState.Idle
-            assertEquals(ScreenState.Idle.DialogType.None, screenState.dialogType)
         }
     }
 
@@ -2233,7 +2205,7 @@ class MapViewModelTest {
                 uiStateTurbine.expectMostRecentItem().screenState,
             )
             coEvery { getMissingMapsUseCase(latLon = any()) } returns Result.success(emptyList())
-            onMapsReIndexed.emit(Unit)
+            onMapsReIndexed.emit(emptySet())
 
             // Then
             detectTurbine.awaitItem()
@@ -3208,6 +3180,253 @@ class MapViewModelTest {
         assertEquals(startLatLon, (planRoute as ScreenState.PlanningRoute).navigationItem.startPoint?.latLon)
     }
 
+    @Test
+    fun `Given NavigationInProgress and map closed within route bounds with missing maps, when onMapClosed, then goBackToPlanRoute with missing maps and dialog shown`() = runTest {
+        // Given
+        coEvery { getMissingMapsUseCase(any<List<LatLon>>()) } returns Result.success(MISSING_MAPS)
+        mapViewModel.prepareForNavigation(getDummyNavigationItem(), null)
+        mapViewModel.uiState.update { it.copy(screenState = ScreenState.NavigationInProgress(isCenterButtonVisible = false)) }
+
+        // When
+        onMapClosed.emit(OnMapClosedUseCase.Event("region.obf", BOUNDS_COVERING_ROUTE))
+        advanceUntilIdle()
+
+        // Then
+        val screenState = mapViewModel.uiState.value.screenState as ScreenState.PlanningRoute
+        assertEquals(MISSING_MAPS, (screenState.missingMapsState as MissingMapsState.MissingMapsFound).missingMaps)
+        assertEquals(PlanningRouteDialogType.NavigationUnavailable, screenState.dialogType)
+    }
+
+    @Test
+    fun `Given StopPoint and map closed within route bounds with missing maps, when onMapClosed, then goBackToPlanRoute with missing maps and dialog shown`() = runTest {
+        // Given
+        coEvery { getMissingMapsUseCase(any<List<LatLon>>()) } returns Result.success(MISSING_MAPS)
+        mapViewModel.prepareForNavigation(getDummyNavigationItem(), null)
+        mapViewModel.uiState.update { it.copy(screenState = ScreenState.StopPoint(address = INTERMEDIATE_POINT_ADDRESS, isCenterButtonVisible = false)) }
+
+        // When
+        onMapClosed.emit(OnMapClosedUseCase.Event("region.obf", BOUNDS_COVERING_ROUTE))
+        advanceUntilIdle()
+
+        // Then
+        val screenState = mapViewModel.uiState.value.screenState as ScreenState.PlanningRoute
+        assertEquals(MISSING_MAPS, (screenState.missingMapsState as MissingMapsState.MissingMapsFound).missingMaps)
+        assertEquals(PlanningRouteDialogType.NavigationUnavailable, screenState.dialogType)
+    }
+
+    @Test
+    fun `Given DestinationReached and map closed within route bounds with missing maps, when onMapClosed, then goBackToPlanRoute with missing maps and dialog shown`() = runTest {
+        // Given
+        coEvery { getMissingMapsUseCase(any<List<LatLon>>()) } returns Result.success(MISSING_MAPS)
+        mapViewModel.prepareForNavigation(getDummyNavigationItem(), null)
+        mapViewModel.uiState.update { it.copy(screenState = ScreenState.DestinationReached(address = DESTINATION_POINT_ADDRESS, isCenterButtonVisible = false)) }
+
+        // When
+        onMapClosed.emit(OnMapClosedUseCase.Event("region.obf", BOUNDS_COVERING_ROUTE))
+        advanceUntilIdle()
+
+        // Then
+        val screenState = mapViewModel.uiState.value.screenState as ScreenState.PlanningRoute
+        assertEquals(MISSING_MAPS, (screenState.missingMapsState as MissingMapsState.MissingMapsFound).missingMaps)
+        assertEquals(PlanningRouteDialogType.NavigationUnavailable, screenState.dialogType)
+
+    }
+
+    @Test
+    fun `Given PlanningRoute (calculating) and map closed within route bounds with missing maps, when onMapClosed, then goBackToPlanRoute with missing maps`() = runTest {
+        // Given
+        coEvery { getMissingMapsUseCase(any<List<LatLon>>()) } returns Result.success(MISSING_MAPS)
+        mapViewModel.prepareForNavigation(getDummyNavigationItem(), null)
+        mapViewModel.uiState.update {
+            it.copy(
+                screenState = ScreenState.PlanningRoute(
+                    navigationItem = getDummyNavigationItem(),
+                    selectedNavigationMode = NavigationModeItem.Driving,
+                    bottomSheetType = RoutePlanningBottomSheetType.NavigationModeSelection,
+                    missingMapsState = MissingMapsState.Idle,
+                    routeCalculationState = RouteCalculationState.InProgress(),
+                )
+            )
+        }
+
+        // When
+        onMapClosed.emit(OnMapClosedUseCase.Event("region.obf", BOUNDS_COVERING_ROUTE))
+        advanceUntilIdle()
+
+        // Then
+        val screenState = mapViewModel.uiState.value.screenState as ScreenState.PlanningRoute
+        assertFalse(screenState.isCalculating)
+        assertEquals(MISSING_MAPS, (screenState.missingMapsState as MissingMapsState.MissingMapsFound).missingMaps)
+        assertEquals(PlanningRouteDialogType.NavigationUnavailable, screenState.dialogType)
+
+    }
+
+    @Test
+    fun `Given PlanningRoute (not calculating) and map closed within route bounds with missing maps, when onMapClosed, then state updated with missing maps and no dialog`() = runTest {
+        // Given
+        coEvery { getMissingMapsUseCase(any<List<LatLon>>()) } returns Result.success(MISSING_MAPS)
+        mapViewModel.setNavigationItem(getDummyNavigationItem())
+        advanceUntilIdle()
+        coEvery { getMissingMapsUseCase(any<List<LatLon>>()) } returns Result.success(MISSING_MAPS)
+
+        // When
+        onMapClosed.emit(OnMapClosedUseCase.Event("region.obf", BOUNDS_COVERING_ROUTE))
+        advanceUntilIdle()
+
+        // Then
+        val screenState = mapViewModel.uiState.value.screenState as ScreenState.PlanningRoute
+        assertEquals(MISSING_MAPS, (screenState.missingMapsState as MissingMapsState.MissingMapsFound).missingMaps)
+        assertEquals(PlanningRouteDialogType.None, screenState.dialogType)
+
+    }
+
+    @Test
+    fun `Given active route and map closed outside route bounds, when onMapClosed, then getMissingMapsUseCase is not called`() = runTest {
+        // Given
+        mapViewModel.setNavigationItem(getDummyNavigationItem())
+        advanceUntilIdle()
+        coEvery { getMissingMapsUseCase(any<List<LatLon>>()) } returns Result.success(MISSING_MAPS)
+
+        // When
+        onMapClosed.emit(OnMapClosedUseCase.Event("region.obf", BOUNDS_NOT_COVERING_ROUTE))
+        advanceUntilIdle()
+
+        // Then
+        coVerify(exactly = 1) { getMissingMapsUseCase(any<List<LatLon>>()) } // only the initial setNavigationItem call
+    }
+
+    @Test
+    fun `Given active route and map closed with null bounds, when onMapClosed, then getMissingMapsUseCase is called`() = runTest {
+        // Given
+        mapViewModel.setNavigationItem(getDummyNavigationItem())
+        advanceUntilIdle()
+        coEvery { getMissingMapsUseCase(any<List<LatLon>>()) } returns Result.success(emptyList())
+
+        // When
+        onMapClosed.emit(OnMapClosedUseCase.Event("region.obf", fileBounds = null))
+        advanceUntilIdle()
+
+        // Then
+        coVerify(exactly = 2) { getMissingMapsUseCase(any<List<LatLon>>()) } // initial + onMapClosed
+    }
+
+    @Test
+    fun `Given active route and map closed within bounds but no missing maps, when onMapClosed, then state remains unchanged`() = runTest {
+        // Given
+        mapViewModel.setNavigationItem(getDummyNavigationItem())
+        advanceUntilIdle()
+        mapViewModel.uiState.update { it.copy(screenState = ScreenState.NavigationInProgress(isCenterButtonVisible = false)) }
+        coEvery { getMissingMapsUseCase(any<List<LatLon>>()) } returns Result.success(emptyList())
+
+        // When
+        onMapClosed.emit(OnMapClosedUseCase.Event("region.obf", BOUNDS_COVERING_ROUTE))
+        advanceUntilIdle()
+
+        // Then
+        assertInstanceOf(ScreenState.NavigationInProgress::class.java, mapViewModel.uiState.value.screenState)
+    }
+
+    @Test
+    fun `Given no active route, when onMapClosed, then getMissingMapsUseCase is not called`() = runTest {
+        // Given — no setNavigationItem, no prepareForNavigation
+
+        // When
+        onMapClosed.emit(OnMapClosedUseCase.Event("region.obf", BOUNDS_COVERING_ROUTE))
+        advanceUntilIdle()
+
+        // Then
+        coVerify(exactly = 0) { getMissingMapsUseCase(any<List<LatLon>>()) }
+    }
+
+    @Test
+    fun `Given navigation unavailable dialog showing, when dismissNavigationUnavailableDialog, then dialog flag is cleared`() = runTest {
+        // Given
+        coEvery { getMissingMapsUseCase(any<List<LatLon>>()) } returns Result.success(MISSING_MAPS)
+        mapViewModel.prepareForNavigation(getDummyNavigationItem(), null)
+        mapViewModel.uiState.update { it.copy(screenState = ScreenState.NavigationInProgress(isCenterButtonVisible = false)) }
+        onMapClosed.emit(OnMapClosedUseCase.Event("region.obf", BOUNDS_COVERING_ROUTE))
+        advanceUntilIdle()
+
+        // When
+        mapViewModel.dismissNavigationUnavailableDialog()
+
+        // Then
+        val screenState = mapViewModel.uiState.value.screenState as ScreenState.PlanningRoute
+        assertEquals(PlanningRouteDialogType.None, screenState.dialogType)
+
+    }
+
+    @Test
+    fun `Given navigation unavailable dialog showing, when maps re-indexed with still missing maps, then dialog flag is preserved`() = runTest {
+        // Given
+        coEvery { getMissingMapsUseCase(any<List<LatLon>>()) } returns Result.success(MISSING_MAPS)
+        mapViewModel.prepareForNavigation(getDummyNavigationItem(), null)
+        mapViewModel.uiState.update { it.copy(screenState = ScreenState.NavigationInProgress(isCenterButtonVisible = false)) }
+        onMapClosed.emit(OnMapClosedUseCase.Event("region.obf", BOUNDS_COVERING_ROUTE))
+        advanceUntilIdle()
+
+        // When
+        onMapsReIndexed.emit(emptySet())
+        advanceUntilIdle()
+
+        // Then
+        val screenState = mapViewModel.uiState.value.screenState as ScreenState.PlanningRoute
+        assertEquals(PlanningRouteDialogType.NavigationUnavailable, screenState.dialogType)
+
+    }
+
+    @Test
+    fun `Given navigation unavailable dialog showing, when maps re-indexed with no missing maps, then dialog flag is cleared`() = runTest {
+        // Given
+        coEvery { getMissingMapsUseCase(any<List<LatLon>>()) } returns Result.success(MISSING_MAPS)
+        mapViewModel.prepareForNavigation(getDummyNavigationItem(), null)
+        mapViewModel.uiState.update { it.copy(screenState = ScreenState.NavigationInProgress(isCenterButtonVisible = false)) }
+        onMapClosed.emit(OnMapClosedUseCase.Event("region.obf", BOUNDS_COVERING_ROUTE))
+        advanceUntilIdle()
+        coEvery { getMissingMapsUseCase(any<List<LatLon>>()) } returns Result.success(emptyList())
+
+        // When
+        onMapsReIndexed.emit(emptySet())
+        advanceUntilIdle()
+
+        // Then
+        val screenState = mapViewModel.uiState.value.screenState as ScreenState.PlanningRoute
+        assertEquals(PlanningRouteDialogType.None, screenState.dialogType)
+
+    }
+
+    @Test
+    fun `Given map update available, when use case emits true, then showMenuBadge is true`() = runTest(testCoroutineScheduler) {
+        every { isMapUpdateAvailableUseCase() } returns flowOf(true)
+        mapViewModel = MapViewModel(
+            myPlacesRepository, geocodingRepository, mapTypesPreference,
+            isMapUpdateAvailableUseCase, osmAndFormatter, settingsRepository,
+            historyRepository, vibrationFeedbackManager, savedStateHandle,
+            intermediatePointReachedUseCase, stopNavigationUseCase, getMissingMapsUseCase,
+            onMapsReIndexedUseCase, onMapClosedUseCase, setMapLastKnownLocationUseCase,
+            changeMapRotationModeUseCase, checkMemoryExceededUseCase, locationServicesProvider,
+            ioDispatcher,
+        )
+
+        assertTrue(mapViewModel.uiState.value.showMenuBadge)
+    }
+
+    @Test
+    fun `Given no map update, when use case emits false, then showMenuBadge is false`() = runTest(testCoroutineScheduler) {
+        every { isMapUpdateAvailableUseCase() } returns flowOf(false)
+        mapViewModel = MapViewModel(
+            myPlacesRepository, geocodingRepository, mapTypesPreference,
+            isMapUpdateAvailableUseCase, osmAndFormatter, settingsRepository,
+            historyRepository, vibrationFeedbackManager, savedStateHandle,
+            intermediatePointReachedUseCase, stopNavigationUseCase, getMissingMapsUseCase,
+            onMapsReIndexedUseCase, onMapClosedUseCase, setMapLastKnownLocationUseCase,
+            changeMapRotationModeUseCase, checkMemoryExceededUseCase, locationServicesProvider,
+            ioDispatcher,
+        )
+
+        assertFalse(mapViewModel.uiState.value.showMenuBadge)
+    }
+
     private fun ScreenState.getMissingMaps(): List<String> =
         ((this as ScreenState.PlanningRoute)
             .missingMapsState as MissingMapsState.MissingMapsFound).missingMaps
@@ -3239,5 +3458,9 @@ class MapViewModelTest {
         private val EMPTY_LOCATION = Location("", 0.0, 0.0)
 
         private val MISSING_MAPS: List<String> = listOf("Poland_wielkopolskie_europe.zip", "Poland_lubuskie_europe.zip")
+
+        // Route points are roughly at lat=51-52, lon=19-21 (Poland)
+        private val BOUNDS_COVERING_ROUTE = QuadRect(19.0, 53.0, 22.0, 51.0)
+        private val BOUNDS_NOT_COVERING_ROUTE = QuadRect(14.0, 55.0, 15.0, 54.0)
     }
 }

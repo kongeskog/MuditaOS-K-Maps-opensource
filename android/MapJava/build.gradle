@@ -1,4 +1,4 @@
-apply plugin: 'java'
+apply plugin: 'java-library'
 apply plugin: 'maven-publish'
 
 configurations {
@@ -20,6 +20,6 @@ dependencies {
 	implementation libs.junidecode
 	implementation libs.openLocationCode
 	implementation libs.kxml
-	implementation fileTree(include: ['*.jar'], dir: 'libs')
+	api fileTree(include: ['gnu-trove-osmand.jar', 'icu4j-49_1_patched.jar'], dir: 'libs')
 }
 

@@ -1,12 +1,9 @@
 package com.mudita.requiredmaps.usecase
 
-import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import com.mudita.download.repository.DownloadRepository
 import com.mudita.download.repository.models.DownloadItem
 import com.mudita.download.repository.models.ResourceGroup
-import com.mudita.map.common.download.OnDownloadFinishUseCase
-import com.mudita.map.common.region.GetRegionsIndexedEvents
 import com.mudita.map.common.utils.network.NetworkManager
 import com.mudita.map.common.utils.network.NetworkStatus
 import com.mudita.maps.data.api.Resource
@@ -38,15 +35,7 @@ class GetRequiredMapsUseCaseTest {
     @MockK
     private lateinit var networkManager: NetworkManager
 
-    @MockK
-    private lateinit var onDownloadFinishUseCase: OnDownloadFinishUseCase
-
-    @MockK
-    private lateinit var getRegionsIndexedEvents: GetRegionsIndexedEvents
-
     private val missingMaps = listOf(MISSING_MAP_NAME)
-
-    private val savedStateHandle = SavedStateHandle()
 
     private val testCoroutineScheduler = TestCoroutineScheduler()
 
@@ -59,9 +48,6 @@ class GetRequiredMapsUseCaseTest {
             missingMaps = missingMaps,
             downloadRepository = downloadRepository,
             networkManager = networkManager,
-            onDownloadFinishUseCase = onDownloadFinishUseCase,
-            savedStateHandle = savedStateHandle,
-            getRegionsIndexedEvents = getRegionsIndexedEvents,
         )
     }
 
@@ -76,8 +62,6 @@ class GetRequiredMapsUseCaseTest {
             // Given
             every { networkManager.networkStatus } returns flowOf(NetworkStatus.Available)
             every { downloadRepository.getIndexesList() } returns flowOf(Resource.Success(poland))
-            every { onDownloadFinishUseCase() } returns flowOf()
-            every { getRegionsIndexedEvents() } returns flowOf(Unit)
 
             // When
             getRequiredMapsUseCase().test {
@@ -95,8 +79,6 @@ class GetRequiredMapsUseCaseTest {
             every { networkManager.networkStatus } returns flowOf(NetworkStatus.Available)
             val exception = UnknownHostException()
             every { downloadRepository.getIndexesList() } returns flowOf(Resource.Error(exception))
-            every { onDownloadFinishUseCase() } returns flowOf()
-            every { getRegionsIndexedEvents() } returns flowOf(Unit)
 
             // When
             getRequiredMapsUseCase().test {
@@ -107,29 +89,11 @@ class GetRequiredMapsUseCaseTest {
             }
         }
 
-    @Test
-    fun `Given missing map download finished, when getRequiredMapsUseCase invoked, should return success with corresponding DownloadItem and downloaded value set to true`() =
-        runTest {
-            // Given
-            every { networkManager.networkStatus } returns flowOf(NetworkStatus.Available)
-            every { downloadRepository.getIndexesList() } returns flowOf(Resource.Success(poland))
-            every { onDownloadFinishUseCase() } returns flowOf(MISSING_MAP_NAME)
-            every { getRegionsIndexedEvents() } returns flowOf(Unit)
-
-            // When
-            getRequiredMapsUseCase().test {
-                // Then
-                assertEquals(Resource.Loading(), awaitItem())
-                assertEquals(Resource.Success(listOf(masovian.copy(downloaded = true))), awaitItem())
-                assertEquals(listOf(MISSING_MAP_NAME), savedStateHandle["downloaded_maps"])
-                awaitComplete()
-            }
-        }
-
     companion object {
         private const val MISSING_MAP_NAME = "Poland_mazowieckie_europe"
 
         private val masovian = DownloadItem(
+            id = "masovia_poland",
             name = "Mazowieckie",
             description = "297 MB",
             fileName = "Poland_mazowieckie_europe.zip",
@@ -139,6 +103,7 @@ class GetRequiredMapsUseCaseTest {
         )
 
         private val greaterPoland = DownloadItem(
+            id = "great-poland_poland",
             name = "Wielkopolskie",
             description = "163 MB",
             fileName = "Poland_wielkopolskie_europe.zip",
@@ -148,6 +113,7 @@ class GetRequiredMapsUseCaseTest {
         )
 
         private val poland = ResourceGroup(
+            id = "europe_poland",
             name = "Poland",
             parents = listOf("europe"),
             individualDownloadItems = mutableListOf(

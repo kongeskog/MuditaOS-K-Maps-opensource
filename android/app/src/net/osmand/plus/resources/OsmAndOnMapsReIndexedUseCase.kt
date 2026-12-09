@@ -5,18 +5,19 @@ import javax.inject.Inject
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import net.osmand.data.QuadRect
 import net.osmand.plus.OsmandApplication
 
 class OsmAndOnMapsReIndexedUseCase @Inject constructor(
     private val application: OsmandApplication,
 ) : OnMapsReIndexedUseCase {
-    override fun invoke(): Flow<Unit> = callbackFlow {
+    override fun invoke(): Flow<Set<String>> = callbackFlow {
         val listener = object : ResourceManager.ResourceListener {
-            override fun onMapsIndexed() {
-                trySend(Unit)
+            override fun onMapsIndexed(changedFileNames: Set<String>) {
+                trySend(changedFileNames)
             }
 
-            override fun onMapClosed(fileName: String?) = Unit
+            override fun onMapClosed(fileName: String?, fileBounds: QuadRect?) = Unit
         }
 
         val resourceManager = application.resourceManager

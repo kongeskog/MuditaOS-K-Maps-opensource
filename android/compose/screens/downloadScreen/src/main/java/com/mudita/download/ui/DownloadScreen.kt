@@ -1,6 +1,5 @@
 package com.mudita.download.ui
 
-import com.mudita.map.common.R as commonR
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -8,25 +7,18 @@ import android.content.ServiceConnection
 import android.os.IBinder
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.TabRow
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.TabRowDefaults.SecondaryIndicator
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -35,16 +27,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.google.accompanist.pager.ExperimentalPagerApi
@@ -56,34 +49,49 @@ import com.mudita.download.R
 import com.mudita.download.repository.models.DownloadItem
 import com.mudita.download.repository.models.DownloadRegions
 import com.mudita.download.repository.models.Downloadable
+import com.mudita.download.repository.models.Resource
 import com.mudita.download.service.DownloadService
+import com.mudita.download.ui.DownloadViewModel.Action
+import com.mudita.download.ui.DownloadViewModel.DownloadState.CurrentPageInfo
+import com.mudita.download.ui.DownloadViewModel.DownloadState.TabLoadingStatus
+import com.mudita.download.ui.DownloadViewModel.InitialSetupDownloadState
+import com.mudita.download.ui.components.TabTitle
 import com.mudita.download.ui.dialogs.CancelDownloadDialog
 import com.mudita.download.ui.dialogs.ConnectionErrorDialog
 import com.mudita.download.ui.dialogs.MemoryErrorDialog
+import com.mudita.download.ui.dialogs.OfflinePlusDialog
 import com.mudita.download.ui.tabs.AllMapsTab
 import com.mudita.download.ui.tabs.DownloadedTab
-import com.mudita.kompakt.commonUi.KompaktTypography500
-import com.mudita.kompakt.commonUi.KompaktTypography900
 import com.mudita.kompakt.commonUi.colorBlack
-import com.mudita.kompakt.commonUi.colorGray_7
 import com.mudita.kompakt.commonUi.colorWhite
 import com.mudita.kompakt.commonUi.components.KompaktIconButton
+import com.mudita.kompakt.commonUi.components.appBar.KompaktSearchTopAppBar
 import com.mudita.kompakt.commonUi.components.appBar.KompaktTopAppBar
+import com.mudita.kompakt.commonUi.components.button.KompaktButtonAttributes
+import com.mudita.kompakt.commonUi.components.button.KompaktPrimaryButton
+import com.mudita.kompakt.commonUi.components.button.KompaktSecondaryButton
 import com.mudita.map.common.components.ErrorBottomSheet
+import com.mudita.map.common.components.MapSetupMemoryErrorDialog
+import com.mudita.map.common.components.NoWifiConnectionDialog
+import com.mudita.map.common.components.SkipSetupDialog
 import com.mudita.map.common.download.DownloadingState
 import com.mudita.map.common.ui.topAppBarHeight
+import com.mudita.map.common.ui.window.HideStatusBarEffect
 import com.mudita.maps.frontitude.R.string
-import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import java.io.File
+import com.mudita.map.common.R as commonR
 
 @OptIn(ExperimentalPagerApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun DownloadScreen(
     downloadViewModel: DownloadViewModel = hiltViewModel(),
     onBackClicked: () -> Unit = {},
+    onOpenSettingsClicked: () -> Unit,
+    onFinishInitialSetup: () -> Unit = {},
     getIndexFileNames: () -> Map<String, String>,
     getIndexFiles: () -> Map<String, File>,
     getLocalPath: (String?) -> File,
@@ -91,20 +99,39 @@ fun DownloadScreen(
     getNameToDisplay: (fileName: String) -> String,
     reloadIndexFiles: () -> Unit,
 ) {
+    HideStatusBarEffect(enabled = false)
+
     val keyboardController = LocalSoftwareKeyboardController.current
-    val pagerState = rememberPagerState()
     val coroutineScope = rememberCoroutineScope()
     val searchFocusRequester = remember { FocusRequester() }
     val downloadState by downloadViewModel.uiState.collectAsState()
     val action by downloadViewModel.action.collectAsState()
-    var searchMode by remember { mutableStateOf(false) }
+    val pagerState = rememberPagerState(initialPage = if (downloadState.isInitialSetup) 1 else 0)
     var editMode by remember { mutableStateOf(false) }
     var startDownloadCallback by remember { mutableStateOf<(() -> Unit)?>(null) }
     var connectionErrorDownloadable by remember { mutableStateOf<Downloadable?>(null) }
+    var offlinePlusErrorDownloadable by remember { mutableStateOf<Downloadable?>(null) }
     var downloadingToCancel: Downloadable? by remember { mutableStateOf(null) }
     var memoryErrorDownloadable by remember { mutableStateOf<Downloadable?>(null) }
-    val allMapsListState = rememberLazyListState()
-    val isDownloadedTab = pagerState.currentPage == 0
+
+    val allMapsListStates = remember { mutableMapOf<CurrentPageInfo, LazyListState>() }
+    val allMapsListState = remember(downloadState.currentPageInfo) {
+        allMapsListStates.getOrPut(downloadState.currentPageInfo) { LazyListState() }
+    }
+
+    val searchPhrase = rememberSaveable(
+        stateSaver = TextFieldValue.Saver,
+    ) {
+        mutableStateOf(TextFieldValue(downloadState.searchQuery))
+    }
+
+    LaunchedEffect(downloadState.currentPageInfo) {
+        allMapsListStates.keys.filter { key ->
+            key.depth > downloadState.currentPageInfo.depth
+        }.forEach { allMapsListStates.remove(it) }
+    }
+
+    val isDownloadedTab = pagerState.currentPage == 0 && !downloadState.isInitialSetup
 
     val context: Context = LocalContext.current
     var downloadService: DownloadService? by remember(context) { mutableStateOf(null) }
@@ -141,6 +168,15 @@ fun DownloadScreen(
             is DownloadingState.ErrorState.InternetConnectionRetryFailed ->
                 connectionErrorDownloadable = downloadable
 
+            is DownloadingState.ErrorState.ReconnectingAfterOfflinePlus -> {
+                // Don't show dialog automatically
+                connectionErrorDownloadable = null
+                offlinePlusErrorDownloadable = null
+            }
+
+            is DownloadingState.ErrorState.OfflinePlusEnabled ->
+                offlinePlusErrorDownloadable = downloadable
+
             is DownloadingState.ErrorState.IoError,
             is DownloadingState.ErrorState.MemoryNotEnough ->
                 memoryErrorDownloadable = downloadable
@@ -148,15 +184,31 @@ fun DownloadScreen(
             else -> {
                 connectionErrorDownloadable = null
                 memoryErrorDownloadable = null
+                offlinePlusErrorDownloadable = null
             }
-
         }
     }
+
+    val onErrorIconClicked =
+        { downloadable: Downloadable, errorState: DownloadingState.ErrorState? ->
+            val normalizedState = when (errorState) {
+                is DownloadingState.ErrorState.ReconnectingAfterOfflinePlus ->
+                    DownloadingState.ErrorState.InternetConnectionError
+
+                else -> errorState
+            }
+            onError(downloadable, normalizedState)
+        }
 
     LaunchedEffect(downloadViewModel) {
         reloadIndexFiles()
         downloadViewModel.errorNotifications
-            .collect { (downloadable, errorState) -> onError(downloadable, errorState) }
+            .collect { (downloadable, errorState) ->
+                if (errorState is DownloadingState.ErrorState.OfflinePlusEnabled) {
+                    return@collect // Need to cancel onError, because it lead to show dialog right after suspension ends
+                }
+                onError(downloadable, errorState)
+            }
     }
 
     DisposableEffect(context, serviceConnection) {
@@ -174,16 +226,29 @@ fun DownloadScreen(
 
     BackHandler(true) {
         when {
-            action != DownloadViewModel.Action.Empty -> downloadViewModel.onActionCanceled()
+            action is Action.CancelDownload -> {
+                downloadViewModel.onActionCanceled()
+                downloadingToCancel = null
+            }
+            action != Action.Empty -> downloadViewModel.onActionCanceled()
             downloadingToCancel != null -> return@BackHandler
-            searchMode -> handleSearchMode(downloadViewModel, downloadState.isSearchResultEmpty, downloadState.downloadIndexes.isEmpty())
+            downloadState.searchMode -> {
+                handleSearchMode(
+                    downloadViewModel = downloadViewModel,
+                    isSearchResultEmpty = downloadState.isSearchResultEmpty,
+                    isDownloadIndexesEmpty = downloadState.downloadIndexes.isEmpty()
+                )
+            }
+            downloadState.isRootIndex && downloadState.isInitialSetup -> {
+                downloadViewModel.onSkipInitialSetupClicked()
+            }
             else -> handleNormalMode(pagerState, downloadViewModel, onBackClicked)
         }
     }
 
     when (action) {
-        is DownloadViewModel.Action.Download -> {
-            val act = action as DownloadViewModel.Action.Download
+        is Action.Download -> {
+            val act = action as Action.Download
             val map = act.map
             if (downloadService == null) {
                 context.startForegroundService(Intent(context, DownloadService::class.java))
@@ -195,18 +260,19 @@ fun DownloadScreen(
             downloadViewModel.onDownloadStarted()
         }
 
-        is DownloadViewModel.Action.CancelDownload -> {
-            val act = action as DownloadViewModel.Action.CancelDownload
+        is Action.CancelDownload -> {
+            val act = action as Action.CancelDownload
             val item = act.map
             downloadingToCancel = item
         }
 
-        is DownloadViewModel.Action.CancelSearch -> {
-            searchMode = false
+        is Action.CancelSearch -> {
+            searchPhrase.value = TextFieldValue()
+            downloadViewModel.closeSearchMode()
             downloadViewModel.onActionCanceled()
         }
 
-        is DownloadViewModel.Action.CancelEditMode -> {
+        is Action.CancelEditMode -> {
             editMode = false
             downloadViewModel.onActionCanceled()
         }
@@ -218,7 +284,6 @@ fun DownloadScreen(
         TabRowItem(
             title = stringResource(id = string.maps_common_tabitem_downloaded),
             screen = {
-                if (downloadState.isLoadingDownloadedItems) return@TabRowItem
                 DownloadedTab(
                     maps = downloadState.downloadedItems.toList(),
                     getNameToDisplay = getNameToDisplay,
@@ -227,7 +292,6 @@ fun DownloadScreen(
                         downloadViewModel.onItemClicked(
                             resource = it,
                             isSearchMode = false,
-                            firstVisibleItemIndex = allMapsListState.firstVisibleItemIndexRounded,
                         )
                     },
                     onGoToAllMapsClicked = {
@@ -238,7 +302,7 @@ fun DownloadScreen(
                     isEditMode = editMode,
                     onErrorClicked = { mapFile, errorState ->
                         downloadViewModel.findDownloadItem(mapFile)?.also {
-                            onError(it, errorState)
+                            onErrorIconClicked(it, errorState)
                         }
                     }
                 )
@@ -249,17 +313,18 @@ fun DownloadScreen(
             screen = {
                 AllMapsTab(
                     downloadState = downloadState,
-                    isSearchMode = searchMode,
+                    offlineModeEnabled = downloadState.offlineModeEnabled,
+                    isSearchMode = downloadState.searchMode,
                     listState = allMapsListState,
-                    onErrorClicked = onError,
+                    onErrorClicked = onErrorIconClicked,
                     cancelDownload = { downloadViewModel.cancelDownload(it) },
                     onItemClicked = {
                         downloadViewModel.onItemClicked(
                             resource = it,
-                            isSearchMode = searchMode,
-                            firstVisibleItemIndex = allMapsListState.firstVisibleItemIndexRounded,
+                            isSearchMode = downloadState.searchMode,
                         )
-                    }
+                    },
+                    onReloadClicked = downloadViewModel::onReloadClicked,
                 )
             }
         ),
@@ -276,13 +341,16 @@ fun DownloadScreen(
     }
 
     Box(
-        modifier = Modifier.imePadding().background(colorWhite)
+        modifier = Modifier
+            .statusBarsPadding()
+            .imePadding()
+            .background(colorWhite)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            if (!searchMode) {
+            if (!downloadState.searchMode) {
                 KompaktTopAppBar(
                     title = if (isDownloadedTab) stringResource(id = string.common_label_managemaps) else downloadState.getScreenTitle(),
-                    navigationIconResId = if (editMode) commonR.drawable.ic_cancel else commonR.drawable.ic_arrow_left_black,
+                    navigationIconResId = if ((downloadState.isRootIndex && downloadState.isInitialSetup) || editMode) commonR.drawable.ic_cancel else commonR.drawable.ic_arrow_left_black,
                     barHeight = topAppBarHeight,
                     onNavigationIconClick = {
                         when {
@@ -298,12 +366,9 @@ fun DownloadScreen(
                             }
 
                             downloadingToCancel != null -> Unit
-                            searchMode -> handleSearchMode(
-                                downloadViewModel,
-                                downloadState.isSearchResultEmpty,
-                                downloadState.downloadIndexes.isEmpty()
-                            )
-
+                            downloadState.isRootIndex && downloadState.isInitialSetup -> {
+                                downloadViewModel.onSkipInitialSetupClicked()
+                            }
                             else -> handleNormalMode(
                                 pagerState,
                                 downloadViewModel,
@@ -316,7 +381,8 @@ fun DownloadScreen(
                         val notInEditMode = !editMode
                         val downloadedTabNotEmpty = downloadState.downloadedItems.toList().isNotEmpty()
                         val shouldShowIconInDownloadedTab = isDownloadedTab && notInEditMode && downloadedTabNotEmpty
-                        val shouldShowIconInAllMapsTab = isAllMapsTab && downloadState.isRootIndex
+                                && downloadState.downloadTabLoadingStatus == TabLoadingStatus.FINISHED
+                        val shouldShowIconInAllMapsTab = isAllMapsTab && downloadState.isRootIndex && !downloadState.offlineModeEnabled
 
                         if (shouldShowIconInDownloadedTab || shouldShowIconInAllMapsTab) {
                             KompaktIconButton(
@@ -324,71 +390,67 @@ fun DownloadScreen(
                                 iconSize = 28.dp,
                                 iconResId = if (isDownloadedTab) R.drawable.ic_edit else commonR.drawable.icon_search,
                                 enabled = downloadingToCancel == null,
-                            ) {
-                                if (isDownloadedTab && downloadingToCancel == null) {
-                                    editMode = true
-                                } else if (!isDownloadedTab) {
-                                    coroutineScope.launch {
-                                        pagerState.scrollToPage(1)
-                                        delay(200)
-                                        searchFocusRequester.requestFocus()
+                                onClick = {
+                                    if (isDownloadedTab && downloadingToCancel == null) {
+                                        editMode = true
+                                    } else if (!isDownloadedTab) {
+                                        coroutineScope.launch {
+                                            pagerState.scrollToPage(1)
+                                            delay(200)
+                                            searchFocusRequester.requestFocus()
+                                        }
+                                        downloadViewModel.enterSearchMode()
+                                        downloadViewModel.obtainIntent(DownloadViewModel.Intent.SearchQueryChange(""))
                                     }
-                                    searchMode = true
-                                    downloadViewModel.obtainIntent(DownloadViewModel.Intent.SearchQueryChange(""))
                                 }
-                            }
+                            )
+                        }
+
+                        if (downloadState.isInitialSetup && !downloadState.isRootIndex) {
+                            downloadState.InitialSetupActionButtons(
+                                onFinishInitialSetup = onFinishInitialSetup,
+                                onSkipInitialSetupClicked = downloadViewModel::onSkipInitialSetupClicked
+                            )
                         }
                     }
                 )
             } else {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .height(65.dp)
-                        .padding(horizontal = 8.dp)
-                ) {
-                    KompaktIconButton(
-                        iconResId = commonR.drawable.ic_arrow_left_black,
-                        modifier = Modifier.padding(top = 3.dp),
-                        onClick = { handleSearchMode(downloadViewModel, downloadState.isSearchResultEmpty, downloadState.downloadIndexes.isEmpty()) },
-                    )
-
-                    BasicTextField(
-                        value = downloadState.searchQuery,
-                        onValueChange = { downloadViewModel.obtainIntent(DownloadViewModel.Intent.SearchQueryChange(it)) },
-                        textStyle = KompaktTypography500.titleMedium,
-                        singleLine = true,
-                        decorationBox = { innerTextField ->
-                            innerTextField()
-                            if (downloadState.searchQuery.isEmpty()) {
-                                Text(
-                                    text = stringResource(id = string.maps_common_searchbar_placeholder_searchformaps),
-                                    color = colorGray_7,
-                                    style = KompaktTypography500.titleMedium,
-                                )
-                            }
-                        },
-                        modifier = Modifier
-                            .focusRequester(searchFocusRequester)
-                            .weight(1f),
-                    )
-
-                    if (downloadState.searchQuery.isNotEmpty()) {
-                        KompaktIconButton(
-                            iconResId = R.drawable.ic_cancel_small,
-                            iconSize = 20.dp,
-                        ) {
-                            downloadViewModel.obtainIntent(DownloadViewModel.Intent.SearchQueryChange(""))
-                            keyboardController?.show()
+                KompaktSearchTopAppBar(
+                    navigationIconResId = commonR.drawable.ic_arrow_left_black,
+                    onNavigationIconClick = {
+                        handleSearchMode(
+                            downloadViewModel = downloadViewModel,
+                            isSearchResultEmpty = downloadState.isSearchResultEmpty,
+                            isDownloadIndexesEmpty = downloadState.downloadIndexes.isEmpty()
+                        )
+                    },
+                    searchValue = searchPhrase.value,
+                    onSearchValueChange = {
+                        if (downloadState.searchMode) {
+                            searchPhrase.value = it
+                            downloadViewModel.obtainIntent(
+                                DownloadViewModel.Intent.SearchQueryChange(it.text)
+                            )
                         }
-                    }
-                }
-
-                HorizontalDivider(thickness = 3.dp, color = colorBlack)
+                    },
+                    isConfirmationBtnVisible = false,
+                    trailingIconResId = R.drawable.ic_cancel_small,
+                    onTrailingIconClick = {
+                        searchPhrase.value = TextFieldValue()
+                        downloadViewModel.obtainIntent(
+                            DownloadViewModel.Intent.SearchQueryChange("")
+                        )
+                    },
+                    focusRequester = searchFocusRequester,
+                    imeAction = ImeAction.Default,
+                    onImeClick = {
+                        keyboardController?.hide()
+                    },
+                    barHeight = topAppBarHeight
+                )
             }
 
-            if (!searchMode && !editMode && downloadState.isRootIndex) {
+            if (!downloadState.searchMode && !editMode && downloadState.isRootIndex && !downloadState.isInitialSetup) {
                 TabRow(
                     selectedTabIndex = pagerState.currentPage,
                     indicator = { tabPositions ->
@@ -400,22 +462,16 @@ fun DownloadScreen(
                     backgroundColor = colorWhite,
                 ) {
                     tabs.forEachIndexed { index, item ->
-                        Text(
-                            text = item.title,
-                            style = if (index == pagerState.currentPage) KompaktTypography900.labelMedium else KompaktTypography500.labelMedium,
-                            maxLines = 1,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .clickable(
-                                    indication = null,
-                                    interactionSource = remember { MutableInteractionSource() },
-                                ) {
-                                    if (downloadingToCancel == null && connectionErrorDownloadable == null) {
-                                        if (action != DownloadViewModel.Action.Empty) downloadViewModel.onActionCanceled()
-                                        coroutineScope.launch { pagerState.scrollToPage(index) }
-                                    }
+                        TabTitle(
+                            item = item,
+                            isSelected = index == pagerState.currentPage,
+                            showBadge = downloadState.showDownloadTabBadge && index == 0,
+                            onClick = {
+                                if (downloadingToCancel == null && connectionErrorDownloadable == null) {
+                                    if (action != Action.Empty) downloadViewModel.onActionCanceled()
+                                    coroutineScope.launch { pagerState.scrollToPage(index) }
                                 }
-                                .padding(vertical = 12.dp)
+                            }
                         )
                     }
                 }
@@ -434,19 +490,19 @@ fun DownloadScreen(
             }
         }
 
-        if (action != DownloadViewModel.Action.Empty) {
+        if (action != Action.Empty) {
             val (title, desc) = when (action) {
-                is DownloadViewModel.Action.ShowNetworkError -> Pair(
+                is Action.ShowNetworkError -> Pair(
                     stringResource(id = string.common_error_dialog_h1_downloadcantstart),
                     stringResource(id = string.common_error_dialog_body_makesureyouareconnected)
                 )
 
-                is DownloadViewModel.Action.ShowWifiNetworkError -> Pair(
+                is Action.ShowWifiNetworkError -> Pair(
                     stringResource(id = string.common_error_dialog_h1_downloadcantstart),
                     stringResource(id = string.common_error_dialog_body_connecttowifi)
                 )
 
-                is DownloadViewModel.Action.ShowMemoryError -> Pair(
+                is Action.ShowMemoryError -> Pair(
                     stringResource(id = string.common_error_dialog_h1_downloadcantstart),
                     stringResource(id = string.common_error_dialog_body_memoryisfull)
                 )
@@ -458,7 +514,7 @@ fun DownloadScreen(
                     modifier = Modifier.align(Alignment.BottomCenter),
                     title = title,
                     desc = desc,
-                    onCancelClick = { downloadViewModel.onActionCanceled() },
+                    onCloseClick = { downloadViewModel.onActionCanceled() },
                 )
             }
         }
@@ -468,24 +524,36 @@ fun DownloadScreen(
                 downloadable,
                 downloadViewModel.isUpdatedAvailable(downloadable)
             )
-            downloadViewModel.onDownloadCanceled()
+            downloadViewModel.onDownloadCanceled(downloadable)
         }
 
         connectionErrorDownloadable?.also { downloadable ->
-            ConnectionErrorDialog(
-                modifier = Modifier.align(Alignment.BottomCenter),
-                onResumeDownloadClick = {
-                    downloadService?.tryResumeDownload(downloadable)
-                    connectionErrorDownloadable = null
-                },
-                onCancelDownloadClick = {
-                    cancelDownload(downloadable)
-                    connectionErrorDownloadable = null
-                },
-                onCloseClick = {
-                    connectionErrorDownloadable = null
-                },
-            )
+            if (!downloadState.offlineModeEnabled) {
+                val cancelTextResId = if (downloadState.isInitialSetup) {
+                    string.common_dialog_button_skipsetup
+                } else {
+                    string.common_dialog_button_canceldownload
+                }
+                ConnectionErrorDialog(
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    cancelText = stringResource(id = cancelTextResId),
+                    onResumeDownloadClick = {
+                        downloadService?.tryResumeDownload(downloadable)
+                        connectionErrorDownloadable = null
+                    },
+                    onCancelClick = {
+                        if (downloadState.isInitialSetup) {
+                            onFinishInitialSetup()
+                        } else {
+                            cancelDownload(downloadable)
+                        }
+                        connectionErrorDownloadable = null
+                    },
+                    onCloseClick = {
+                        connectionErrorDownloadable = null
+                    },
+                )
+            }
         }
         downloadingToCancel
             ?.also { downloadable ->
@@ -504,20 +572,105 @@ fun DownloadScreen(
             }
 
         memoryErrorDownloadable?.also { downloadable ->
-            MemoryErrorDialog(
+            if (downloadState.isInitialSetup) {
+                MapSetupMemoryErrorDialog(
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    onSkip = {
+                        cancelDownload(downloadable)
+                        onFinishInitialSetup()
+                    },
+                    onTryAgain = {
+                        downloadViewModel.onActionCanceled()
+                        downloadService?.tryResumeDownload(downloadable)
+                    },
+                    onClose = {
+                        memoryErrorDownloadable = null
+                    },
+                )
+            } else {
+                MemoryErrorDialog(
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    onTryAgainClick = {
+                        downloadService?.tryResumeDownload(downloadable)
+                    },
+                    onCancelDownloadClick = {
+                        cancelDownload(downloadable)
+                        memoryErrorDownloadable = null
+                    },
+                    onCloseClick = {
+                        memoryErrorDownloadable = null
+                    },
+                )
+            }
+        }
+
+        offlinePlusErrorDownloadable?.let {
+            OfflinePlusDialog(
                 modifier = Modifier.align(Alignment.BottomCenter),
-                onTryAgainClick = {
-                    downloadService?.tryResumeDownload(downloadable)
-                },
-                onCancelDownloadClick = {
-                    cancelDownload(downloadable)
-                    memoryErrorDownloadable = null
-                },
                 onCloseClick = {
-                    memoryErrorDownloadable = null
-                },
+                    offlinePlusErrorDownloadable = null
+                }
             )
         }
+
+        if (action == Action.ConfirmSkipInitialSetup) {
+            SkipSetupDialog(
+                isDownloadInProgress = downloadState.initialSetupDownloadState == InitialSetupDownloadState.IN_PROGRESS,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                onSkipSetup = { onFinishInitialSetup() },
+                onCancel = { downloadViewModel.onActionCanceled() },
+            )
+        }
+
+        if (action is Action.ShowInitialSetupMemoryError) {
+            val map = (action as Action.ShowInitialSetupMemoryError).map
+            MapSetupMemoryErrorDialog(
+                modifier = Modifier.align(Alignment.BottomCenter),
+                onSkip = {
+                    cancelDownload(map)
+                    onFinishInitialSetup()
+                },
+                onTryAgain = {
+                    downloadViewModel.onActionCanceled()
+                    downloadViewModel.onItemClicked(map as Resource, false)
+                },
+                onClose = downloadViewModel::onActionCanceled,
+            )
+        }
+
+        if (action is Action.ShowInitialSetupNoWifiDialog) {
+            NoWifiConnectionDialog(
+                modifier = Modifier.align(Alignment.BottomCenter),
+                onOpenSettingsClick = {
+                    downloadViewModel.onInitialSetupNoWiFiDialogDismissed()
+                    onOpenSettingsClicked()
+                },
+                onCloseClick = downloadViewModel::onInitialSetupNoWiFiDialogDismissed,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DownloadViewModel.DownloadState.InitialSetupActionButtons(
+    onFinishInitialSetup: () -> Unit,
+    onSkipInitialSetupClicked: () -> Unit
+) {
+    val isFinished = initialSetupDownloadState == InitialSetupDownloadState.FINISHED
+    if (isFinished) {
+        KompaktPrimaryButton(
+            text = stringResource(id = string.common_label_done),
+            size = KompaktButtonAttributes.Small,
+            modifier = Modifier.padding(end = 16.dp),
+            onClick = onFinishInitialSetup,
+        )
+    } else {
+        KompaktSecondaryButton(
+            text = stringResource(id = string.common_button_skip),
+            attributes = KompaktButtonAttributes.Small,
+            modifier = Modifier.padding(end = 16.dp),
+            onClick = onSkipInitialSetupClicked
+        )
     }
 }
 
@@ -552,7 +705,9 @@ data class TabRowItem(
 
 @Composable
 private fun DownloadViewModel.DownloadState.getScreenTitle(): String =
-    screenTitle ?: stringResource(id = string.common_label_managemaps)
+    screenTitle ?: stringResource(
+        id = if (isInitialSetup) string.maps_onboarding_screentitle_mapsetup else string.common_label_managemaps
+    )
 
 @Composable
 private fun Downloadable.getName(): String = when (this) {
@@ -567,6 +722,3 @@ fun Context.bindDownloadService(serviceConnection: ServiceConnection) {
         Context.BIND_AUTO_CREATE
     )
 }
-
-private val LazyListState.firstVisibleItemIndexRounded: Int
-    get() = firstVisibleItemIndex + if (firstVisibleItemScrollOffset > 0) 1 else 0

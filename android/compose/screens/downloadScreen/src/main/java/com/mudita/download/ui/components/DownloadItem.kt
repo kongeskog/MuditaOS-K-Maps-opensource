@@ -19,8 +19,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.mudita.download.ui.progress.ProgressIndicator
+import com.mudita.kompakt.commonUi.KompaktTheme
 import com.mudita.kompakt.commonUi.KompaktTypography500
 import com.mudita.kompakt.commonUi.components.DashedHorizontalDivider
 import com.mudita.map.common.R
@@ -43,22 +45,25 @@ fun DownloadItem(
                 .fillMaxWidth()
         )
         Row(
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .align(Alignment.Center)
-                .padding(start = 12.dp, end = 12.dp, top = 2.dp)
+                .padding(horizontal = 12.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(top = 20.dp, bottom = 16.dp),
+            ) {
                 ProgressIndicator(
                     progress = downloadProgress.fraction.toFloat(),
-                    modifier = Modifier.padding(top = 31.dp),
                 )
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(top = 1.dp, bottom = 4.dp)
+                    modifier = Modifier.padding(top = 2.dp)
                 ) {
                     if (!downloadSize.isNullOrBlank()) {
                         Text(
@@ -86,14 +91,25 @@ fun DownloadItem(
                 painter = if (downloadingState.isError) {
                     painterResource(R.drawable.ic_alert)
                 } else {
-                    painterResource(R.drawable.ic_cancel)
+                    painterResource(R.drawable.ic_cancel_outlined_small)
                 },
                 contentDescription = null,
                 modifier = Modifier
                     .clickable { onClick(downloadingState) }
-                    .padding(4.dp)
                     .size(28.dp)
             )
         }
     }
+}
+
+@Composable
+@Preview(backgroundColor = 0xffffffff, showBackground = true)
+private fun DownloadItemPreview() = KompaktTheme {
+    DownloadItem(
+        downloadingState = DownloadingState.Default,
+        downloadProgress = DownloadProgress(fraction = 0.42),
+        downloadStateDescription = "Downloading...",
+        downloadSize = "12.3 MB",
+        onClick = {},
+    )
 }

@@ -7,6 +7,7 @@ import com.mudita.download.repository.models.Downloadable
 import com.mudita.download.repository.models.MapFile
 import com.mudita.download.repository.models.ResourceGroup
 import com.mudita.maps.data.api.Resource
+import java.io.File
 import kotlinx.coroutines.flow.Flow
 
 interface DownloadRepository {
@@ -37,4 +38,7 @@ interface DownloadRepository {
 
     suspend fun clearDownloadsDb(): Result<Unit>
 
+    fun setDownloadedFiles(files: Map<String, File>)
+
+    fun observeLocalFiles(): Flow<Map<String, File>>
 }

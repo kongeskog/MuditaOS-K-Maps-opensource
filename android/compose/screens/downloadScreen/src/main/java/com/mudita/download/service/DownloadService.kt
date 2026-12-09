@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.NotificationCompat
@@ -35,7 +36,9 @@ import com.mudita.download.repository.mappers.toQueueModel
 import com.mudita.download.repository.models.DownloadItem
 import com.mudita.download.repository.models.DownloadRegions
 import com.mudita.download.repository.models.Downloadable
+import com.mudita.download.repository.models.containsById
 import com.mudita.download.repository.models.getDownloadedSize
+import com.mudita.download.repository.models.removeById
 import com.mudita.download.repository.utils.DownloadManager
 import com.mudita.download.ui.Action
 import com.mudita.download.ui.bindDownloadService
@@ -44,17 +47,19 @@ import com.mudita.map.common.collection.average
 import com.mudita.map.common.download.DownloadingState
 import com.mudita.map.common.utils.firstNotNull
 import com.mudita.map.common.utils.memory.MemoryManager
+import com.mudita.map.common.utils.network.DownloadsNetworkStatus
 import com.mudita.map.common.utils.network.NetworkManager
-import com.mudita.map.common.utils.network.NetworkType
+import com.mudita.map.common.utils.network.OfflineModeStatusObserver
 import com.mudita.maps.data.api.Resource
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
 import dagger.hilt.android.AndroidEntryPoint
-import java.net.SocketException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
-import javax.inject.Inject
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -62,13 +67,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.scan
+import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import net.osmand.PlatformUtil
+import okhttp3.internal.http2.StreamResetException
 import retrofit2.HttpException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.inject.Inject
+import com.mudita.map.common.download.DownloadingState.ErrorState as DownloadingErrorState
 
 @AndroidEntryPoint
 class DownloadService : Service() {
@@ -99,6 +112,9 @@ class DownloadService : Service() {
 
     @Inject
     lateinit var networkManager: NetworkManager
+
+    @Inject
+    lateinit var offlineModeStatusObserver: OfflineModeStatusObserver
 
     @Inject
     lateinit var memoryManager: MemoryManager
@@ -134,7 +150,7 @@ class DownloadService : Service() {
 
     private fun startForeground() {
         if (isForeground) return
-        isForeground = false
+        isForeground = true
         startForeground(NOTIFICATION_ID, createNotification())
     }
 
@@ -170,16 +186,16 @@ class DownloadService : Service() {
 
                 !isConnected -> {
                     if (originalDownloadingState ==
-                        DownloadingState.ErrorState.InternetConnectionRetryFailed
+                        DownloadingErrorState.InternetConnectionRetryFailed
                     ) {
                         downloadingStatePublisher.publishDownloadingStateWithNotification(
                             downloadable,
-                            DownloadingState.ErrorState.InternetConnectionRetryFailed,
+                            DownloadingErrorState.InternetConnectionRetryFailed,
                         )
                     } else {
                         downloadingStatePublisher.publishDownloadingState(
                             downloadable,
-                            DownloadingState.ErrorState.InternetConnectionError,
+                            DownloadingErrorState.InternetConnectionError,
                         )
                     }
                 }
@@ -192,7 +208,14 @@ class DownloadService : Service() {
     }
 
     fun addMapToDownloadQueue(map: Downloadable) {
-        if (DownloadManager.downloadQueue.contains(map) || DownloadManager.downloadingMap == map) return
+        if (DownloadManager.downloadQueue.containsById(map) || DownloadManager.downloadingMap?.id == map.id) {
+            return
+        }
+        if (map is DownloadItem &&
+            (DownloadManager.isMapRegionDownloading(map) || DownloadManager.isMapRegionQueued(map))
+        ) {
+            return
+        }
         startForeground()
         when (map) {
             is DownloadItem -> {
@@ -210,18 +233,18 @@ class DownloadService : Service() {
 
             is DownloadRegions -> {
                 val availableMaps =
-                    if (DownloadManager.skippedProvinces[map].isNullOrEmpty().not()) {
+                    if (DownloadManager.skippedProvinces[map.id].isNullOrEmpty().not()) {
                         map.regions.filter { !DownloadManager.isProvinceSkipped(it) }
                     } else {
                         map.regions
                     }.filter { !it.downloaded }
                 if (availableMaps.isEmpty()) {
-                    DownloadManager.skippedProvinces[map]?.clear()
+                    DownloadManager.skippedProvinces[map.id]?.clear()
                     return
                 }
-                DownloadManager.downloadQueue.removeIf { map.regions.contains(it) }
+                DownloadManager.downloadQueue.removeIf { map.regions.containsById(it) }
                 DownloadManager.downloadingMap?.let {
-                    if (map.regions.contains(DownloadManager.downloadingMap)) cancelDownload(it)
+                    if (map.regions.containsById(it)) cancelDownload(it)
                 }
                 DownloadManager.downloadQueue.addLast(map)
                 downloadScope.launch {
@@ -244,7 +267,7 @@ class DownloadService : Service() {
 
     fun cancelDownload(map: Downloadable, isUpdate: Boolean = false) {
         downloadingStatePublisher.clearDownloadState(map)
-        if (DownloadManager.downloadQueue.contains(map)) {
+        if (DownloadManager.downloadQueue.containsById(map)) {
             when (map) {
                 is DownloadItem -> {
                     downloadScope.launch { deleteDownloadFromDbUseCase(map.fileName) }
@@ -254,29 +277,29 @@ class DownloadService : Service() {
                     downloadScope.launch { deleteDownloadFromDbUseCase(map) }
                 }
             }
-            DownloadManager.downloadQueue.remove(map)
-        } else if (map is DownloadItem && DownloadManager.isMapRegionQueued(map) && (DownloadManager.downloadingMap as? DownloadRegions)?.currentDownloadingProvince != map) {
+            DownloadManager.downloadQueue.removeById(map)
+        } else if (map is DownloadItem && DownloadManager.isMapRegionQueued(map) && (DownloadManager.downloadingMap as? DownloadRegions)?.currentDownloadingProvince?.id != map.id) {
             DownloadManager.downloadQueue.filterIsInstance<DownloadRegions>().forEach {
-                if (it.regions.contains(map)) {
-                    if (DownloadManager.skippedProvinces[it] == null) DownloadManager.skippedProvinces[it] = mutableListOf()
-                    DownloadManager.skippedProvinces[it]?.add(map)
+                if (it.regions.containsById(map)) {
+                    if (DownloadManager.skippedProvinces[it.id] == null) DownloadManager.skippedProvinces[it.id] = mutableListOf()
+                    DownloadManager.skippedProvinces[it.id]?.add(map)
                 }
             }
-        } else if ((DownloadManager.downloadingMap as? DownloadRegions)?.currentDownloadingProvince == map) {
+        } else if ((DownloadManager.downloadingMap as? DownloadRegions)?.currentDownloadingProvince?.id == map.id) {
             skipCurrentProvinceDownloading()
-        } else if (DownloadManager.getQueuedRegions().contains(map)) {
+        } else if (DownloadManager.getQueuedRegions().containsById(map)) {
             if (map is DownloadItem) {
                 downloadScope.launch {
                     deleteDownloadFromDbUseCase(map.fileName)
                 }
-                if (DownloadManager.skippedProvinces[DownloadManager.downloadingMap] == null) DownloadManager.skippedProvinces[DownloadManager.downloadingMap!!] = mutableListOf()
-                DownloadManager.skippedProvinces[DownloadManager.downloadingMap]?.add(map)
+                if (DownloadManager.skippedProvinces[DownloadManager.downloadingMap?.id] == null) DownloadManager.skippedProvinces[DownloadManager.downloadingMap!!.id] = mutableListOf()
+                DownloadManager.skippedProvinces[DownloadManager.downloadingMap?.id]?.add(map)
                 _downloadSuccessTrigger.update { !it }
             }
         } else if (DownloadManager.downloadingMap?.id == map.id) {
             if (map is DownloadRegions) {
                 map.regions.forEach {
-                    DownloadManager.downloadQueue.remove(it)
+                    DownloadManager.downloadQueue.removeById(it)
                     downloadScope.launch {
                         deleteDownloadFromDbUseCase(it.fileName)
                     }
@@ -287,7 +310,7 @@ class DownloadService : Service() {
             val failedDownloadRegions = getFailedDownloadRegionsUseCase(map)
             if (failedDownloadRegions != null) {
                 DownloadManager.skippedProvinces
-                    .getOrPut(failedDownloadRegions) { mutableListOf() }
+                    .getOrPut(failedDownloadRegions.id) { mutableListOf() }
                     .add(map)
                 downloadScope.launch {
                     delay(RETRY_ERROR_DEBOUNCE)
@@ -296,22 +319,22 @@ class DownloadService : Service() {
             }
             if (!isUpdate) downloadScope.launch { deleteMapUseCase(map) }
         } else if (map is DownloadRegions) {
-            DownloadManager.skippedProvinces[map]?.clear()
+            DownloadManager.skippedProvinces[map.id]?.clear()
             downloadScope.launch { deleteDownloadFromDbUseCase(map) }
             clearFailedDownloadRegionsUseCase(map)
         }
     }
 
-    private suspend fun calculateDownloadSpeed(downloadable: Downloadable) {
-        var previousFraction = 0.0
-        val samplingQueue = FixedSizeQueue<Double>(30)
+    private suspend fun calculateDownloadSpeed(downloadable: Downloadable, initialFraction: Double = 0.0) {
+        var previousFraction = initialFraction
+        val samplingQueue = FixedSizeQueue<Double>(10)
 
         currentCoroutineContext().job.invokeOnCompletion { downloadSpeed = 0.0 }
         downloadingStatePublisher
             .getDownloadProgressUseCase()
             .collect {
                 val newFraction = it[downloadable.id]?.fraction ?: 0.0
-                if (newFraction > 0.0 && previousFraction > 0.0) {
+                if (newFraction > previousFraction) {
                     samplingQueue.add(newFraction - previousFraction)
                     downloadSpeed = samplingQueue.average()
                 }
@@ -319,37 +342,44 @@ class DownloadService : Service() {
             }
     }
 
-    private suspend fun checkAndShowConnectionError(map: Downloadable) {
-        suspend fun publishDownloadingState(downloadingState: DownloadingState) {
-            downloadingStatePublisher.publishDownloadingStateWithNotification(map, downloadingState)
-        }
-
-        isConnected = withTimeoutOrNull(RETRY_WAITING_TIME) {
-            publishDownloadingState(DownloadingState.ErrorState.InternetConnectionError)
-            networkManager.awaitNetworkAvailable()
-            true
-        } ?: withTimeoutOrNull(BACKGROUND_WAITING_TIME) {
-            publishDownloadingState(DownloadingState.ErrorState.InternetConnectionRetryFailed)
-            networkManager.awaitNetworkAvailable()
-            true
-        } ?: false
-
-        if (isConnected) {
-            publishDownloadingState(DownloadingState.Downloading)
-        } else {
-            DownloadManager.downloadingMap?.also { downloadable ->
-                downloadingStatePublisher.clearDownloadState(downloadable)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private suspend fun awaitNetworkConnected(map: Downloadable, invalidateConnection: Boolean) {
+        offlineModeStatusObserver
+            .run {
+                offlineModeEnabled()
+                    .scan(false to isOfflineModeEnabled()) { (_, wasOffline), isOffline -> wasOffline to isOffline }
             }
-            DownloadManager.downloadingMap = null
-            stopServiceIfFinished()
-        }
+            .transformLatest { (wasOffline, isOffline) ->
+                if (isOffline) {
+                    emit(DownloadingErrorState.OfflinePlusEnabled)
+                    awaitCancellation()
+                } else {
+                    withTimeoutOrNull(RETRY_WAITING_TIME) {
+                        if (wasOffline) {
+                            emit(DownloadingErrorState.ReconnectingAfterOfflinePlus)
+                        } else {
+                            emit(DownloadingErrorState.InternetConnectionError)
+                        }
+                        networkManager.awaitDownloadsNetworkAvailable(invalidateConnection)
+                    } ?: run {
+                        emit(DownloadingErrorState.InternetConnectionRetryFailed)
+                        networkManager.awaitDownloadsNetworkAvailable(invalidateConnection)
+                    }
+
+                    emit(DownloadingState.Downloading)
+                }
+            }
+            .transformWhile { state ->
+                emit(state)
+                state != DownloadingState.Downloading
+            }
+            .collect { state ->
+                downloadingStatePublisher.publishDownloadingStateWithNotification(map, state)
+            }
+        isConnected = true
     }
 
-    private fun checkInternetConnection(): Boolean = when {
-        !networkManager.isNetworkReachable(NetworkType.WI_FI_ONLY) -> false
-        !networkManager.isNetworkReachable(NetworkType.ALL) -> false
-        else -> true
-    }
+    private fun checkInternetConnection(): Boolean = networkManager.downloadsNetworkStatus.value == DownloadsNetworkStatus.Available
 
     private fun cancelCurrentDownload() {
         DownloadManager.downloadingMap = null
@@ -357,8 +387,6 @@ class DownloadService : Service() {
     }
 
     private fun skipCurrentProvinceDownloading() {
-        speedJob?.cancel()
-        speedJob = null
         skipDownloadUseCase()
     }
 
@@ -373,32 +401,41 @@ class DownloadService : Service() {
                 .collect { data ->
                     when (data) {
                         is Resource.Error -> {
-                            when (val throwable = data.throwable) {
-                                is UnknownHostException, is SocketException, is SocketTimeoutException, is HttpException -> {
+                            val throwable = data.throwable
+                            LOG.info("Download error occur ${throwable.javaClass.simpleName} (${throwable.message})", throwable)
+                            when (throwable) {
+                                is UnknownHostException, is SocketException, is SocketTimeoutException, is HttpException, is StreamResetException -> {
                                     isConnected = false
-                                    val connectionJob = downloadScope.launch { checkAndShowConnectionError(map) }
-                                    while (!isConnected && !DownloadManager.downloadCanceled && !DownloadManager.downloadSkipped) {
+                                    val connectionJob = downloadScope.launch {
+                                        awaitNetworkConnected(
+                                            map = map,
+                                            // usual errors when connectivity can be seen as Available,
+                                            // but it isn't actually, because of hard to detect reasons
+                                            invalidateConnection = throwable is UnknownHostException || throwable is SocketTimeoutException
+                                        )
+                                    }
+                                    while (connectionJob.isActive && !DownloadManager.downloadCanceled && !DownloadManager.downloadSkipped) {
                                         delay(1000)
                                     }
                                     connectionJob.cancel()
-                                    downloadingStatePublisher
-                                        .publishDownloadingState(map, DownloadingState.Default)
                                     when {
                                         DownloadManager.downloadSkipped -> {
                                             DownloadManager.downloadSkipped = false
                                             val dr = map as? DownloadRegions
                                             val currentProvince = dr?.currentDownloadingProvince ?: return@collect
                                             removeDownloadEntryUseCase(currentProvince)
-                                            val skipped = DownloadManager.skippedProvinces[dr]?.toMutableList() ?: mutableListOf()
+                                            val skipped = DownloadManager.skippedProvinces[dr.id]?.toMutableList() ?: mutableListOf()
                                             skipped.add(currentProvince)
                                             cancelDownload(dr)
                                             DownloadManager.downloadCanceled = false
-                                            DownloadManager.skippedProvinces[dr] = skipped
+                                            DownloadManager.skippedProvinces[dr.id] = skipped
                                             _downloadSuccessTrigger.update { !it }
                                             addMapToDownloadQueue(dr)
                                         }
 
                                         DownloadManager.downloadCanceled -> {
+                                            downloadingStatePublisher
+                                                .publishDownloadingState(map, DownloadingState.Default)
                                             DownloadManager.downloadCanceled = false
                                             when (map) {
                                                 is DownloadItem -> {
@@ -419,7 +456,7 @@ class DownloadService : Service() {
                                             downloadingStatePublisher
                                                 .publishDownloadingState(
                                                     map,
-                                                    DownloadingState.ErrorState.InternetConnectionRetryFailed
+                                                    DownloadingErrorState.InternetConnectionRetryFailed
                                                 )
                                             stopServiceIfFinished()
                                         }
@@ -444,7 +481,7 @@ class DownloadService : Service() {
                                     downloadingStatePublisher
                                         .publishDownloadingStateWithNotification(
                                             map,
-                                            DownloadingState.ErrorState.MemoryNotEnough
+                                            DownloadingErrorState.MemoryNotEnough
                                         )
                                     (map as? DownloadRegions)?.currentDownloadingProvince = null
                                     stopServiceIfFinished()
@@ -455,7 +492,7 @@ class DownloadService : Service() {
                                     downloadingStatePublisher
                                         .publishDownloadingState(
                                             map,
-                                            DownloadingState.ErrorState.IoError
+                                            DownloadingErrorState.IoError
                                         )
                                     stopServiceIfFinished()
                                 }
@@ -467,9 +504,11 @@ class DownloadService : Service() {
                                 downloadingStatePublisher
                                     .publishDownloadingState(map, DownloadingState.PreparingMap)
                             } else {
+                                val extractionFactor = data.extractionFactor
                                 if (speedJob == null) {
-                                    speedJob = downloadScope.launch { calculateDownloadSpeed(map) }
+                                    speedJob = downloadScope.launch { calculateDownloadSpeed(map, data.progressFraction) }
                                 }
+                                val correctedSpeed = downloadSpeed / extractionFactor
                                 val currentDownloadingProvince = (map as? DownloadRegions)?.currentDownloadingProvince
                                 if (currentDownloadingProvince != null && !DownloadManager.downloadCanceled) {
                                     val downloadedSize = map.regions.getDownloadedSize()
@@ -480,13 +519,13 @@ class DownloadService : Service() {
                                     downloadingStatePublisher.publishDownloadProgress(
                                         currentDownloadingProvince,
                                         currentProvinceFraction / currentDownloadingProvince.getSizeAsMB(),
-                                        downloadSpeed * map.totalSize / currentDownloadingProvince.getSizeAsMB()
+                                        correctedSpeed * map.totalSize / currentDownloadingProvince.getSizeAsMB()
                                     )
                                 }
 
                                 if (!DownloadManager.downloadCanceled) {
                                     downloadingStatePublisher
-                                        .publishDownloadProgress(map, data.progressFraction, downloadSpeed)
+                                        .publishDownloadProgress(map, data.progressFraction, correctedSpeed)
                                     downloadingStatePublisher
                                         .publishDownloadingState(map, DownloadingState.Downloading)
                                 }
@@ -527,8 +566,12 @@ class DownloadService : Service() {
                                 else -> true
                             }
                             if (DownloadManager.downloadingMap == null && DownloadManager.downloadQueue.isEmpty()) clearDownloadsDbUseCase()
-                            speedJob?.cancel()
-                            speedJob = null
+                            // For DownloadRegions, keep the speedJob alive across all sub-regions so
+                            // downloadSpeed stays valid and the group cell never shows "Calculating...".
+                            if (downloadFinished) {
+                                speedJob?.cancel()
+                                speedJob = null
+                            }
 
                             _downloadSuccessTrigger.update { !it }
                             if (downloadFinished) {
@@ -536,6 +579,7 @@ class DownloadService : Service() {
                             }
                         }
                     }
+
                 }
         }
     }
@@ -571,63 +615,80 @@ class DownloadService : Service() {
         private const val NOTIFICATION_ID = 215
         private const val RETRY_ERROR_DEBOUNCE = 1000L
         private const val RETRY_WAITING_TIME: Long = 90000
-        private const val BACKGROUND_WAITING_TIME: Long = 2700000
+
+        private val LOG = PlatformUtil.getLog(DownloadService::class.java)
     }
+}
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface DownloadingStatePublisherEntryPoint {
+    fun downloadingStatePublisher(): DownloadingStatePublisher
 }
 
 @Composable
 fun bindDownloadService(
     action: Flow<Action>,
 ): StateFlow<DownloadService?> {
-    val downloadService = remember { MutableStateFlow<DownloadService?>(null) }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val downloadService = remember { MutableStateFlow<DownloadService?>(null) }
+    val downloadingState = remember {
+        EntryPointAccessors
+            .fromApplication<DownloadingStatePublisherEntryPoint>(context.applicationContext)
+            .downloadingStatePublisher()
+    }
 
-    var serviceBound by remember { mutableStateOf(false) }
+    var bindCalled by remember { mutableStateOf(false) }
     val serviceConnection = remember {
         object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-                serviceBound = true
                 downloadService.value = (service as DownloadService.LocalBinder).getService()
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {
-                serviceBound = false
+                bindCalled = false
+                downloadService.value = null
             }
         }
     }
 
     DisposableEffect(Unit) {
-        if (DownloadManager.isDownloading.value || DownloadManager.downloadingMap != null) {
-            context.bindDownloadService(serviceConnection)
+        val job = scope.launch {
+            downloadingState.hasIncompleteDownload.collect { hasIncomplete ->
+                if (hasIncomplete && !bindCalled) {
+                    context.startForegroundService(Intent(context, DownloadService::class.java))
+                    context.bindDownloadService(serviceConnection)
+                    bindCalled = true
+                }
+            }
         }
-        onDispose { if (serviceBound) context.unbindService(serviceConnection) }
+        onDispose {
+            job.cancel()
+            if (bindCalled) context.unbindService(serviceConnection)
+        }
     }
 
     LaunchedEffect(Unit) {
-        action
-            .onEach { action ->
-                when (action) {
-                    is Action.CancelDownload -> {
-                        val service = downloadService.firstNotNull()
-                        service.cancelDownload(action.item)
-                    }
-
-                    is Action.Download -> {
-                        var service = downloadService.first()
-                        if (service == null) {
-                            context.startForegroundService(
-                                Intent(
-                                    context,
-                                    DownloadService::class.java
-                                )
-                            )
-                            context.bindDownloadService(serviceConnection)
-                            service = downloadService.firstNotNull()
-                        }
-                        action.items.forEach { item -> service.addMapToDownloadQueue(item) }
-                    }
+        action.collect { action ->
+            when (action) {
+                is Action.CancelDownload -> {
+                    val service = downloadService.firstNotNull()
+                    service.cancelDownload(action.item)
                 }
-            }.launchIn(this)
+
+                is Action.Download -> {
+                    var service = downloadService.first()
+                    if (service == null) {
+                        context.startForegroundService(Intent(context, DownloadService::class.java))
+                        context.bindDownloadService(serviceConnection)
+                        bindCalled = true
+                        service = downloadService.firstNotNull()
+                    }
+                    action.items.forEach { item -> service.addMapToDownloadQueue(item) }
+                }
+            }
+        }
     }
 
     return downloadService

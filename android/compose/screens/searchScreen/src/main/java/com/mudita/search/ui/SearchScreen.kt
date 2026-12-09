@@ -1,6 +1,5 @@
 package com.mudita.search.ui
 
-import com.mudita.map.common.R as commonR
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -10,48 +9,48 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.mudita.kompakt.commonUi.KompaktTypography500
 import com.mudita.kompakt.commonUi.KompaktTypography900
 import com.mudita.kompakt.commonUi.colorBlack
-import com.mudita.kompakt.commonUi.colorGray_7
 import com.mudita.kompakt.commonUi.colorWhite
-import com.mudita.kompakt.commonUi.components.KompaktIconButton
+import com.mudita.kompakt.commonUi.components.appBar.KompaktSearchTopAppBar
 import com.mudita.kompakt.commonUi.components.button.KompaktSecondaryButton
 import com.mudita.kompakt.commonUi.components.fakeScroll.KompaktLazyFakeScroll
 import com.mudita.map.common.model.SearchItem
 import com.mudita.map.common.model.SearchItemData
 import com.mudita.map.common.model.SearchItemType
+import com.mudita.map.common.ui.KompaktAnimatedLoader
 import com.mudita.map.common.ui.dividerThicknessMedium
+import com.mudita.map.common.ui.window.HideStatusBarEffect
 import com.mudita.maps.frontitude.R.string
 import kotlinx.coroutines.android.awaitFrame
 import net.osmand.search.SearchUICore
+import com.mudita.map.common.R as commonR
 
 @Composable
 fun SearchScreen(
@@ -64,9 +63,19 @@ fun SearchScreen(
     onSearchCityClicked: (SearchItemData?) -> Unit = {},
     showOnMap: (SearchItem) -> Unit,
 ) {
+    HideStatusBarEffect(enabled = false)
+
     val searchState by viewModel.searchState.collectAsState()
 
     val focusRequester = remember { FocusRequester() }
+
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    val searchPhrase = rememberSaveable(
+        stateSaver = TextFieldValue.Saver,
+    ) {
+        mutableStateOf(TextFieldValue())
+    }
 
     LaunchedEffect(key1 = "") {
         viewModel.setSearchUiCore(searchUICore)
@@ -78,16 +87,29 @@ fun SearchScreen(
         modifier = Modifier
             .background(colorWhite)
             .fillMaxSize()
+            .statusBarsPadding()
             .imePadding()
     ) {
-        SearchBar(
-            searchText = searchState.searchText,
-            onSearchTextChange = { viewModel.onSearchTextChanged(it) },
-            resetSearch = { viewModel.resetSearch() },
+        KompaktSearchTopAppBar(
+            navigationIconResId = commonR.drawable.ic_arrow_left_black,
+            onNavigationIconClick = onBackClicked,
+            searchValue = searchPhrase.value,
+            onSearchValueChange = {
+                searchPhrase.value = it
+                viewModel.onSearchTextChanged(it.text)
+            },
+            isConfirmationBtnVisible = false,
+            trailingIconResId = commonR.drawable.ic_cancel_small,
+            onTrailingIconClick = {
+                searchPhrase.value = TextFieldValue("")
+                viewModel.resetSearch()
+            },
             focusRequester = focusRequester,
-            backHandler = onBackClicked,
+            imeAction = ImeAction.Default,
+            onImeClick = {
+                keyboardController?.hide()
+            }
         )
-        HorizontalDivider(thickness = dividerThicknessMedium, color = colorBlack)
 
         if (searchState.currentItems.isNotEmpty()) {
             KompaktLazyFakeScroll(Modifier.weight(1f)) {
@@ -134,56 +156,6 @@ fun SearchScreen(
     LaunchedEffect(focusRequester) {
         awaitFrame()
         focusRequester.requestFocus()
-    }
-}
-
-@Composable
-private fun SearchBar(
-    searchText: String,
-    onSearchTextChange: (String) -> Unit,
-    resetSearch: () -> Unit,
-    focusRequester: FocusRequester,
-    backHandler: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier
-            .height(65.dp)
-            .padding(horizontal = 8.dp)
-    ) {
-        KompaktIconButton(
-            iconResId = commonR.drawable.ic_arrow_left_black,
-            onClick = backHandler,
-        )
-
-        BasicTextField(
-            modifier = Modifier
-                .weight(1f)
-                .focusRequester(focusRequester),
-            value = searchText,
-            textStyle = KompaktTypography500.titleLarge.copy(fontSize = 25.sp),
-            onValueChange = onSearchTextChange,
-            singleLine = true,
-            decorationBox = { innerTextField ->
-                innerTextField()
-                if (searchText.isEmpty())
-                    Text(
-                        text = stringResource(id = string.common_label_search),
-                        color = colorGray_7,
-                        style = KompaktTypography500.titleMedium,
-                    )
-            },
-        )
-
-        if (searchText.isNotEmpty()) {
-            KompaktIconButton(
-                modifier = Modifier.wrapContentSize(),
-                commonR.drawable.ic_cancel_small,
-                onClick = resetSearch
-            )
-        }
     }
 }
 
@@ -240,12 +212,7 @@ fun LoadingIndicator() {
                 .padding(vertical = 20.dp, horizontal = 12.dp)
                 .align(Alignment.Center)
         ) {
-            Icon(
-                modifier = Modifier.size(24.dp),
-                painter = painterResource(id = commonR.drawable.ic_spinner),
-                contentDescription = null,
-                tint = colorBlack
-            )
+            KompaktAnimatedLoader(loaderIconSize = 24.dp)
             Text(
                 modifier = Modifier.padding(start = 12.dp),
                 text = stringResource(id = string.common_status_loadingdata),
@@ -270,13 +237,14 @@ fun IncreaseSearchRadius(
 
 @Preview
 @Composable
-private fun SearchBarPreview(modifier: Modifier = Modifier) {
-    SearchBar(
-        searchText = "Atlanta",
-        onSearchTextChange = {},
-        resetSearch = {},
-        focusRequester = remember { FocusRequester() },
-        backHandler = {})
+private fun SearchBarPreview() {
+    KompaktSearchTopAppBar(
+        navigationIconResId = commonR.drawable.ic_arrow_left_black,
+        searchValue = TextFieldValue("Atlanta"),
+        isConfirmationBtnVisible = false,
+        trailingIconResId = commonR.drawable.ic_cancel_small,
+        imeAction = ImeAction.Default,
+    )
 }
 
 @Preview(showBackground = true, name = "Loading preview")

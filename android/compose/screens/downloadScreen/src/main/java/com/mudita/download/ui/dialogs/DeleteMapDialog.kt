@@ -4,7 +4,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
-import com.mudita.map.common.components.VerticalConfirmationDialog
+import com.mudita.kompakt.commonUi.components.modal.KompaktModal
+import com.mudita.kompakt.commonUi.components.modal.KompaktModalType
 import com.mudita.maps.frontitude.R
 
 @Composable
@@ -14,19 +15,15 @@ fun DeleteMapDialog(
     onKeepMap: () -> Unit = {},
     onRemoveMap: () -> Unit = {}
 ) {
-    VerticalConfirmationDialog(
-        title = stringResource(id = R.string.map_common_dialog_h1_deletemap),
-        description = stringResource(id = R.string.maps_common_dialog_body_youllneedtodownloadthe),
+    KompaktModal(
+        kompaktModalType = KompaktModalType.Confirm(
+            title = stringResource(id = R.string.map_common_dialog_h1_deletemap),
+            description = stringResource(id = R.string.maps_common_dialog_body_youllneedtodownloadthe),
+            confirmText = stringResource(id = R.string.maps_common_dialog_button_deletemap),
+            cancelText = stringResource(id = R.string.common_dialog_button_cancel),
+            onConfirm = onRemoveMap,
+            onCancel = onKeepMap,
+        ),
         modifier = modifier,
-    ) {
-        VerticalConfirmationDialog.PrimaryButton(
-            label = stringResource(id = R.string.maps_common_dialog_button_deletemap),
-            onClick = onRemoveMap,
-        )
-
-        VerticalConfirmationDialog.SecondaryButton(
-            label = stringResource(id = R.string.common_dialog_button_cancel),
-            onClick = onKeepMap,
-        )
-    }
+    )
 }

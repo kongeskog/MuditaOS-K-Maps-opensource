@@ -10,18 +10,25 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.navigation.NavController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -33,9 +40,9 @@ import com.mudita.download.repository.utils.DownloadManager
 import com.mudita.download.service.bindDownloadService
 import com.mudita.download.ui.DownloadScreen
 import com.mudita.kompakt.commonUi.KompaktTheme
-import com.mudita.map.common.BuildConfig
+import com.mudita.map.common.R as commonR
+import com.mudita.map.common.components.NoAnimationSnackbarHost
 import com.mudita.map.common.enums.MapType
-import com.mudita.map.common.enums.MetricsConstants
 import com.mudita.map.common.model.MapTypesData
 import com.mudita.map.common.model.MyPlaceItem
 import com.mudita.map.common.model.SearchItem
@@ -52,16 +59,20 @@ import com.mudita.map.common.navigation.Screen
 import com.mudita.map.common.navigation.data.NavigationItemParamType
 import com.mudita.map.common.navigation.data.SavedPlaceDataParamType
 import com.mudita.map.common.navigation.data.SearchItemParamType
+import com.mudita.map.common.navigation.navigateToDownload
 import com.mudita.map.common.navigation.navigateToMap
 import com.mudita.map.common.navigation.navigateToRequiredMaps
 import com.mudita.map.common.sharedPrefs.MapTypesPreference
+import com.mudita.map.common.sharedPrefs.OnboardingCompletionPreference
+import com.mudita.map.common.ui.KompaktAnimatedLoadingLayout
 import com.mudita.map.common.utils.INTERMEDIATE_POINTS_MAX
 import com.mudita.map.common.utils.initIcons
+import com.mudita.map.ui.MapAction
 import com.mudita.map.ui.MapScreen
 import com.mudita.map.ui.MapViewModel
 import com.mudita.map.ui.ScreenState
 import com.mudita.map.ui.routePlanning.NavigationPointSelectionType
-import com.mudita.map.window.HideStatusBarEffect
+import com.mudita.maps.frontitude.R
 import com.mudita.maptypes.MapTypesScreen
 import com.mudita.menu.repository.model.MenuItem
 import com.mudita.menu.ui.MenuScreen
@@ -74,32 +85,29 @@ import com.mudita.search.ui.advanced.SearchAdvancedScreen
 import com.mudita.searchhistory.ui.SearchHistoryScreen
 import com.mudita.settings.ui.SettingsScreen
 import dagger.hilt.android.AndroidEntryPoint
-import java.io.File
-import java.util.concurrent.Executors
-import javax.inject.Inject
-import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import net.osmand.IProgress
 import net.osmand.Location
 import net.osmand.StateChangedListener
 import net.osmand.data.LatLon
 import net.osmand.data.PointDescription
+import net.osmand.data.QuadRect
 import net.osmand.data.ValueHolder
 import net.osmand.osm.AbstractPoiType
 import net.osmand.plus.AppInitializer
 import net.osmand.plus.AppInitializer.AppInitializeListener
 import net.osmand.plus.AppInitializer.InitEvents
-import net.osmand.plus.OsmAndLocationProvider
 import net.osmand.plus.OsmAndLocationProvider.OsmAndLocationListener
 import net.osmand.plus.OsmandApplication
+import net.osmand.plus.activities.navgraph.onboardingNavGraph
 import net.osmand.plus.activities.viewmodels.MapActivityViewModel
 import net.osmand.plus.base.MapViewTrackingUtilities
 import net.osmand.plus.dashboard.DashboardOnMap
 import net.osmand.plus.download.DownloadIndexesThread.DownloadEvents
 import net.osmand.plus.helpers.TargetPointsHelper.TargetPoint
 import net.osmand.plus.importfiles.ImportHelper
+import net.osmand.plus.loading.MapLoadingState
 import net.osmand.plus.mapmarkers.MapMarker
 import net.osmand.plus.mapmarkers.MapMarkersHelper.MapMarkerChangedListener
 import net.osmand.plus.plugins.PluginsHelper
@@ -126,13 +134,16 @@ import net.osmand.plus.views.MapLayers
 import net.osmand.plus.views.MapViewWithLayers
 import net.osmand.plus.views.OsmandMapTileView
 import net.osmand.plus.views.OsmandMapTileView.OnDrawMapListener
-import net.osmand.plus.views.corenative.NativeCoreContext
 import net.osmand.plus.views.listeners.MapGestureListener
 import net.osmand.router.GeneralRouter
 import net.osmand.router.errors.RouteCalculationError
 import net.osmand.search.SearchUICore
 import net.osmand.util.Algorithms
 import timber.log.Timber
+import java.io.File
+import java.util.concurrent.Executors
+import javax.inject.Inject
+import kotlin.math.max
 
 
 @AndroidEntryPoint
@@ -146,13 +157,14 @@ class MapActivity : OsmandActionBarActivity(), DownloadEvents, IRouteInformation
 
     private val viewModel: MapActivityViewModel by viewModels()
     private val mapViewModel: MapViewModel by viewModels()
-
     @Inject
     lateinit var gson: Gson
 
     @Inject
     lateinit var storageHelper: DataStorageHelper
 
+    @Inject
+    lateinit var mapLoadingState: MapLoadingState
     private val app: OsmandApplication
         get() = myApplication
     private val appSettings: OsmandSettings? by lazy { app.settings }
@@ -178,15 +190,48 @@ class MapActivity : OsmandActionBarActivity(), DownloadEvents, IRouteInformation
         get() = app.osmandMap?.mapLayers
 
     private val reloadIndexesListener = object : ResourceListener {
-        override fun onMapsIndexed() {
-            mapView?.refreshMap(updateVectorRendering = true)
+        override fun onMapsIndexed(changedFileNames: Set<String>) {
+            if (changedFileNames.isEmpty()) {
+                // empty set = full re-index (e.g. app start): always refresh.
+                mapView?.refreshMap(updateVectorRendering = true)
+                return
+            }
+            val visibleBounds = mapView?.currentRotatedTileBox?.getLatLonBounds()
+            if (visibleBounds == null) {
+                mapView?.refreshMap(updateVectorRendering = true)
+                return
+            }
+            val intersects = changedFileNames.any { fileName ->
+                app.resourceManager?.getFileBounds(fileName)
+                    ?.let { QuadRect.intersects(it, visibleBounds) }
+                    ?: true
+            }
+            if (intersects) mapView?.refreshMap(updateVectorRendering = true)
         }
 
-        override fun onMapClosed(fileName: String?) {}
+        override fun onMapClosed(fileName: String?, fileBounds: QuadRect?) {
+            if (fileBounds == null) {
+                mapView?.refreshMap(updateVectorRendering = true)
+                return
+            }
+            val visibleBounds = mapView?.currentRotatedTileBox?.getLatLonBounds()
+            if (visibleBounds == null) {
+                mapView?.refreshMap(updateVectorRendering = true)
+                return
+            }
+            if (QuadRect.intersects(fileBounds, visibleBounds)) {
+                mapView?.refreshMap(updateVectorRendering = true)
+            }
+        }
     }
 
     @Inject
     lateinit var mapTypesPreference: MapTypesPreference
+
+    @Inject
+    lateinit var onboardingCompletionPreference: OnboardingCompletionPreference
+
+    private lateinit var navController: NavController
 
     val routeCalculationProgressListener: RouteCalculationProgressListener =
         object : RouteCalculationProgressListener {
@@ -231,7 +276,6 @@ class MapActivity : OsmandActionBarActivity(), DownloadEvents, IRouteInformation
 
             override fun onUpdateMissingMaps(missingMaps: List<String>?) {
                 if (missingMaps?.isNotEmpty() == true) {
-                    lifecycleScope.launch(Dispatchers.IO) { clearNavigation() }
                     mapViewModel.goBackToPlanRoute(missingMaps = missingMaps)
                 }
             }
@@ -249,9 +293,16 @@ class MapActivity : OsmandActionBarActivity(), DownloadEvents, IRouteInformation
                 }
 
                 routingHelper?.also(mapViewModel::updateNavigationProperties)
-                mapView?.backToLocation()
-
                 val routingAppMode = routingHelper?.appMode
+
+                mapView?.backToLocation(
+                    if (routingAppMode == ApplicationMode.PEDESTRIAN) {
+                        PEDESTRIAN_ZOOM_LEVEL
+                    } else {
+                        DEFAULT_ZOOM_LEVEL
+                    }
+                )
+
                 if (routingAppMode != null) {
                     appSettings?.AUDIO_MANAGER_STREAM?.getModeValue(routingAppMode)?.let {
                         volumeControlStream = it
@@ -288,7 +339,6 @@ class MapActivity : OsmandActionBarActivity(), DownloadEvents, IRouteInformation
         super.onCreate(savedInstanceState)
         mapViewWithLayers = MapViewWithLayers(this)
 
-        if (BuildConfig.DEBUG) Timber.plant(Timber.DebugTree())
         app.searchUICore?.apply {
             initSearchUICore()
             core?.init()
@@ -325,11 +375,23 @@ class MapActivity : OsmandActionBarActivity(), DownloadEvents, IRouteInformation
             }
         }
         setKeepScreenOnDuringNavigation()
-        WindowCompat.setDecorFitsSystemWindows(window, false)
+        enableEdgeToEdge()
         setContent {
             KompaktTheme {
                 val navController = rememberNavController()
+                this@MapActivity.navController = navController
+
+                val context = LocalContext.current
+                val snackbarHostState = remember { SnackbarHostState() }
+
+                val startDestination = if (onboardingCompletionPreference.isOnboardingCompleted()) {
+                    Screen.Map.ROUTE_WITH_ARGS
+                } else {
+                    Screen.OnboardingWelcome.route
+                }
                 bindDownloadService(viewModel.downloadAction())
+
+                val isMapLoading by mapLoadingState.isLoading.collectAsState()
 
                 initIcons()
 
@@ -350,66 +412,96 @@ class MapActivity : OsmandActionBarActivity(), DownloadEvents, IRouteInformation
                 mapLayers?.contextMenuLayer?.shouldSearchAmenities = {
                     mapViewModel.uiState.value.screenState.amenitySearchEnabled
                 }
-                NavHost(
-                    navController = navController,
-                    startDestination = Screen.Map.ROUTE_WITH_ARGS,
-                    enterTransition = { EnterTransition.None },
-                    exitTransition = { ExitTransition.None },
-                    popEnterTransition = { EnterTransition.None },
-                    popExitTransition = { ExitTransition.None },
-                    modifier = Modifier.windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.statusBars)
-                ) {
-                    composable(
-                        route = Screen.Map.route + Screen.ARG_SEARCH_ITEM + Screen.ARG_NAV_ITEM,
-                        arguments = listOf(
-                            navArgument(Screen.SEARCH_ITEM) {
-                                nullable = true
-                                defaultValue = null
-                                type = SearchItemParamType()
-                            },
-                            navArgument(Screen.NAV_ITEM) {
-                                nullable = true
-                                defaultValue = null
-                                type = NavigationItemParamType()
-                            },
-                        )
-                    ) { backStackEntry ->
-                        val navItem: NavigationItem? = backStackEntry.savedStateHandle[Screen.NAV_ITEM]
-                            ?: backStackEntry.arguments?.getParcelable(Screen.NAV_ITEM)
-                        val item = if (navItem == null) backStackEntry.arguments?.getParcelable<SearchItem?>(Screen.SEARCH_ITEM) else null
-                        onMapCloseClicked = {
-                            backStackEntry.arguments?.putParcelable(Screen.NAV_ITEM, null)
-                            lifecycleScope.launch(Dispatchers.IO) { clearNavigation() }
-                        }
 
-                        MapScreen(
-                            mapViewModel,
-                            searchItem = item,
-                            navigationItem = navItem,
-                            mapView = { modifier ->
-                                AndroidView(
-                                    modifier = modifier,
-                                    factory = {
-                                        mapViewWithLayers.apply { onResume() }
-                                    },
-                                    update = {
-                                        mapViewWithLayers.onResume()
+                LaunchedEffect(Unit) {
+                    viewModel.action.collect { action ->
+                        if (action == MapAction.ShowOfflinePlusSnackbar) {
+                            snackbarHostState.showSnackbar(
+                                context.getString(R.string.maps_offlineplus_error_toast_mapdownloadspaused),
+                                withDismissAction = true,
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.fillMaxSize()) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = startDestination,
+                        enterTransition = { EnterTransition.None },
+                        exitTransition = { ExitTransition.None },
+                        popEnterTransition = { EnterTransition.None },
+                        popExitTransition = { ExitTransition.None }
+                    ) {
+                        val finishOnboarding = {
+                            onboardingCompletionPreference.setOnboardingCompleted()
+                            navController.navigate(Screen.Map.ROUTE_WITH_ARGS) {
+                                popUpTo(Screen.OnboardingWelcome.route) { inclusive = true }
+                            }
+                        }
+                        onboardingNavGraph(
+                            navController = navController,
+                            onFinishOnboarding = finishOnboarding,
+                        )
+                        composable(
+                            route = Screen.Map.route + Screen.ARG_SEARCH_ITEM + Screen.ARG_NAV_ITEM,
+                            arguments = listOf(
+                                navArgument(Screen.SEARCH_ITEM) {
+                                    nullable = true
+                                    defaultValue = null
+                                    type = SearchItemParamType()
+                                },
+                                navArgument(Screen.NAV_ITEM) {
+                                    nullable = true
+                                    defaultValue = null
+                                    type = NavigationItemParamType()
+                                },
+                            )
+                        ) { backStackEntry ->
+                            val navItem: NavigationItem? = backStackEntry.savedStateHandle[Screen.NAV_ITEM]
+                                ?: backStackEntry.arguments?.getParcelable(Screen.NAV_ITEM)
+                            val item =
+                                if (navItem == null) backStackEntry.arguments?.getParcelable<SearchItem?>(Screen.SEARCH_ITEM) else null
+                            onMapCloseClicked = {
+                                backStackEntry.arguments?.putParcelable(Screen.NAV_ITEM, null)
+                                lifecycleScope.launch(Dispatchers.IO) { clearNavigation() }
+                            }
+
+                            MapScreen(
+                                mapViewModel,
+                                searchItem = item,
+                                navigationItem = navItem,
+                                mapView = { modifier ->
+                                    AndroidView(
+                                        modifier = modifier,
+                                        factory = {
+                                            mapViewWithLayers.apply {
+                                                if (parent != null) (parent as? ViewGroup)?.removeView(this)
+                                                onResume()
+                                            }
+                                        },
+                                        update = {
+                                            mapViewWithLayers.onResume()
+                                        }
+                                    )
+                                    if (isMapLoading) {
+                                        KompaktAnimatedLoadingLayout(
+                                            text = R.string.maps_other_status_loadingyourmap
+                                        )
                                     }
-                                )
-                            },
-                            onMenuClicked = {
-                                navController.navigate(Screen.Menu.route)
-                            },
-                            onSearchClicked = {
-                                val latLon = getCurrentOrLastKnownLatLon() ?: LatLon(0.0, 0.0)
-                                val searchItem = SearchItem(localName = "null", latLon = latLon, itemType = SearchItemType.HISTORY)
-                                val jsonItem = gson.toJson(searchItem)
-                                navController.navigate("${Screen.Search.route}/$jsonItem/null")
-                            },
-                            onZoomInClicked = { mapView?.zoomIn() },
-                            onZoomOutClicked = { mapView?.zoomOut() },
-                            onMyLocationClicked = {
-                                if (OsmAndLocationProvider.isLocationPermissionAvailable(this@MapActivity)) {
+                                },
+                                onMenuClicked = {
+                                    navController.navigate(Screen.Menu.route)
+                                },
+                                onSearchClicked = {
+                                    val latLon = getCurrentOrLastKnownLatLon() ?: LatLon(0.0, 0.0)
+                                    val searchItem = SearchItem(localName = "null", latLon = latLon, itemType = SearchItemType.HISTORY)
+                                    val jsonItem = gson.toJson(searchItem)
+                                    navController.navigate("${Screen.Search.route}/$jsonItem/null")
+                                },
+                                onZoomInClicked = { mapView?.zoomIn() },
+                                onZoomOutClicked = { mapView?.zoomOut() },
+                                onMyLocation = {
                                     val targetZoom = mapView?.zoom.let { zoom ->
                                         when (zoom) {
                                             null, 17 -> 16
@@ -422,25 +514,26 @@ class MapActivity : OsmandActionBarActivity(), DownloadEvents, IRouteInformation
                                         mapViewModel.onUnableToMoveToCurrentLocation()
                                         removeAllMarkers()
                                     }
-                                } else {
-                                    mapViewModel.showLocationSharingDialog()
-                                    removeAllMarkers()
-                                }
-                            },
-                            onCenterNavigationClick = {
-                                mapView?.backToLocation()
-                                mapViewModel.onCenterNavigationClicked()
-                            },
-                            onMyPlaceSaved = {
-                                val jsonItem = Uri.encode(gson.toJson(it))
-                                navController.navigate("${Screen.AddMyPlace.route}/$jsonItem/false")
-                            },
-                            onNavigateClicked = { navigationItem ->
-                                val myLocation = getCurrentLatLon()
-                                val intermediatePoints = navigationItem.intermediatePoints
-                                val targetLatLon = navigationItem.endPoint?.latLon ?: return@MapScreen
+                                },
+                                onCenterNavigationClick = {
+                                    mapView?.backToLocation(
+                                        if (routingHelper?.appMode == ApplicationMode.PEDESTRIAN) {
+                                            PEDESTRIAN_ZOOM_LEVEL
+                                        } else {
+                                            DEFAULT_ZOOM_LEVEL
+                                        }
+                                    )
+                                    mapViewModel.onCenterNavigationClicked()
+                                },
+                                onMyPlaceSaved = {
+                                    val jsonItem = Uri.encode(gson.toJson(it))
+                                    navController.navigate("${Screen.AddMyPlace.route}/$jsonItem/false")
+                                },
+                                onNavigate = { navigationItem ->
+                                    val myLocation = getCurrentLatLon()
+                                    val intermediatePoints = navigationItem.intermediatePoints
+                                    val targetLatLon = navigationItem.endPoint?.latLon ?: return@MapScreen
 
-                                if (OsmAndLocationProvider.isLocationPermissionAvailable(this@MapActivity)) {
                                     mapViewModel.prepareForNavigation(navigationItem, myLocation)
                                     mapViewModel.setFinalAndCurrentLocation(myLocation, targetLatLon)
 
@@ -459,495 +552,505 @@ class MapActivity : OsmandActionBarActivity(), DownloadEvents, IRouteInformation
                                             )
                                         }
                                     }
-                                } else {
-                                    mapViewModel.showLocationSharingDialog()
-                                }
-                            },
-                            onNavigationItemChanged = ::setNavigationDirections,
-                            onNavigationPointSelected = { type, selectedNavItem ->
-                                val jsonItem = Uri.encode(gson.toJson(selectedNavItem))
-                                val route = when (type) {
-                                    NavigationPointSelectionType.SEARCH -> "${Screen.Search.route}/null/$jsonItem"
-                                    NavigationPointSelectionType.SAVED_PLACES -> "${Screen.MyPlaces.route}/$jsonItem"
-                                    else -> throw IllegalArgumentException("Unsupported navigation point selection type")
-                                }
-                                navController.navigate(route)
-                            },
-                            onNavigationModeChanged = {
-                                routingHelper?.appMode = when (it.toMapType()) {
-                                    MapType.DRIVING -> ApplicationMode.CAR
-                                    MapType.WALKING -> ApplicationMode.PEDESTRIAN
-                                    MapType.CYCLING -> ApplicationMode.BICYCLE
-                                }
-                                mapTypesPreference.setMapType(it.toMapType())
-                                routingHelper?.onSettingsChanged(true)
-                            },
-                            onSoundClicked = { isEnabled ->
-                                appSettings?.VOICE_MUTE?.set(isEnabled.not())
-                            },
-                            onCloseClicked = onMapCloseClicked,
-                            setNavigationResumed = { navigationResumed ->
-                                if (routingHelper?.isPauseNavigation != !navigationResumed) routingHelper?.isPauseNavigation = !navigationResumed
-                            },
-                            myLocation = { getCurrentOrLastKnownLatLon(allowMapLocation = false) },
-                            cancelCurrentRoute = ::clearNavigation,
-                            clearAllMarkers = ::removeAllMarkers,
-                            fitMapToNavigationItem = ::fitMapToNavigationItem,
-                            applySearchItemToMap = ::applySearchItemToMap,
-                            onMissingMapsClick = { navController.navigateToRequiredMaps(it, gson) },
-                            onIntroContinueClick = {
-                                val shouldShowLocationSharingDialog = !OsmAndLocationProvider.isLocationPermissionAvailable(this@MapActivity)
-                                mapViewModel.closeWelcomeScreen(shouldShowLocationSharingDialog)
-                            },
-                            onOpenLocationSettingsClick = {
-                                mapViewModel.closeLocationSharingDialog()
-                                openLocationSettings()
-                            },
-                            hasLocationPermission = { OsmAndLocationProvider.hasLocationAccess(this@MapActivity) },
-                        )
-                    }
-                    composable(
-                        Screen.Search.route + Screen.ARG_SEARCH_ITEM + Screen.ARG_NAV_ITEM,
-                        arguments = listOf(
-                            navArgument(Screen.SEARCH_ITEM) {
-                                nullable = true
-                                defaultValue = null
-                                type = SearchItemParamType()
-                            },
-                            navArgument(Screen.NAV_ITEM) {
-                                nullable = true
-                                defaultValue = null
-                                type = NavigationItemParamType()
-                            },
-                        )
-                    ) { backStackEntry ->
-                        val searchItem = backStackEntry.arguments?.getParcelable<SearchItem?>(Screen.SEARCH_ITEM)
-                        val navItem = backStackEntry.arguments?.getParcelable<NavigationItem?>(Screen.NAV_ITEM)
-                        val searchUICore = app.searchUICore?.core ?: return@composable
-                        updateCurrentLocationInSearchSettings(searchUICore)
+                                },
+                                onNavigationItemChanged = ::setNavigationDirections,
+                                onNavigationPointSelected = { type, selectedNavItem ->
+                                    val jsonItem = Uri.encode(gson.toJson(selectedNavItem))
+                                    val route = when (type) {
+                                        NavigationPointSelectionType.SEARCH -> "${Screen.Search.route}/null/$jsonItem"
+                                        NavigationPointSelectionType.SAVED_PLACES -> "${Screen.MyPlaces.route}/$jsonItem"
+                                        else -> throw IllegalArgumentException("Unsupported navigation point selection type")
+                                    }
+                                    navController.navigate(route)
+                                },
+                                onNavigationModeChanged = {
+                                    routingHelper?.appMode = when (it.toMapType()) {
+                                        MapType.DRIVING -> ApplicationMode.CAR
+                                        MapType.WALKING -> ApplicationMode.PEDESTRIAN
+                                        MapType.CYCLING -> ApplicationMode.BICYCLE
+                                    }
+                                    mapTypesPreference.setMapType(it.toMapType())
+                                    routingHelper?.onSettingsChanged(true)
+                                },
+                                onSoundClicked = { isEnabled ->
+                                    appSettings?.VOICE_MUTE?.set(isEnabled.not())
+                                },
+                                onCloseClicked = onMapCloseClicked,
+                                setNavigationResumed = { navigationResumed ->
+                                    if (routingHelper?.isPauseNavigation != !navigationResumed) routingHelper?.isPauseNavigation =
+                                        !navigationResumed
+                                },
+                                myLocation = { getCurrentOrLastKnownLatLon(allowMapLocation = false) },
+                                cancelCurrentRoute = ::clearNavigation,
+                                clearAllMarkers = ::removeAllMarkers,
+                                fitMapToNavigationItem = ::fitMapToNavigationItem,
+                                applySearchItemToMap = ::applySearchItemToMap,
+                                onMissingMapsClick = { navController.navigateToRequiredMaps(it, gson) },
+                                onOpenLocationSettingsClick = { openLocationSettings() },
+                                onOpenManageMapsClick = { navController.navigateToDownload() },
+                            )
+                        }
+                        composable(
+                            Screen.Search.route + Screen.ARG_SEARCH_ITEM + Screen.ARG_NAV_ITEM,
+                            arguments = listOf(
+                                navArgument(Screen.SEARCH_ITEM) {
+                                    nullable = true
+                                    defaultValue = null
+                                    type = SearchItemParamType()
+                                },
+                                navArgument(Screen.NAV_ITEM) {
+                                    nullable = true
+                                    defaultValue = null
+                                    type = NavigationItemParamType()
+                                },
+                            )
+                        ) { backStackEntry ->
+                            val searchItem = backStackEntry.arguments?.getParcelable<SearchItem?>(Screen.SEARCH_ITEM)
+                            val navItem = backStackEntry.arguments?.getParcelable<NavigationItem?>(Screen.NAV_ITEM)
+                            val searchUICore = app.searchUICore?.core ?: return@composable
+                            updateCurrentLocationInSearchSettings(searchUICore)
 
-                        HideStatusBarEffect(enabled = false, restoreOnDispose = false)
-                        SearchScreen(
-                            searchItem = searchItem,
-                            searchUICore = searchUICore,
-                            onBackClicked = { navController.navigateUp() },
-                            onSearchCategoryClicked = {
-                                val latLon = getCurrentOrLastKnownLatLon() ?: LatLon(0.0, 0.0)
-                                val item = SearchItem(
-                                    localName = it?.title,
-                                    desc = it?.desc,
-                                    latLon = latLon,
-                                    itemType = SearchItemType.CATEGORY,
-                                    icon = it?.iconRes ?: com.mudita.map.common.R.drawable.icon_search,
-                                )
-                                val jsonItem = Uri.encode(gson.toJson(item))
-                                navController.navigate("${Screen.Search.route}/$jsonItem/null")
-                            },
-                            onSearchSubCategoryClicked = {
-                                val latLon = getCurrentOrLastKnownLatLon() ?: LatLon(0.0, 0.0)
-                                val item = SearchItem(
-                                    localName = it?.title,
-                                    desc = it?.desc,
-                                    latLon = latLon,
-                                    itemType = SearchItemType.SUB_CATEGORY,
-                                    icon = it?.iconRes ?: com.mudita.map.common.R.drawable.icon_search,
-                                )
-                                val jsonItem = Uri.encode(gson.toJson(item))
-                                navController.navigate("${Screen.Search.route}/$jsonItem/null")
-                            },
-                            onSearchCityClicked = {
-                                val latLon = getCurrentOrLastKnownLatLon() ?: LatLon(0.0, 0.0)
-                                val item = SearchItem(
-                                    localName = it?.title,
-                                    desc = it?.desc,
-                                    latLon = latLon,
-                                    itemType = SearchItemType.CITY,
-                                    icon = it?.iconRes ?: com.mudita.map.common.R.drawable.icon_search,
-                                )
-                                val jsonItem = Uri.encode(gson.toJson(item))
-                                val jsonNavigationItem = Uri.encode(gson.toJson(navItem))
-                                navController.navigate("${Screen.SearchCity.route}/$jsonItem/$jsonNavigationItem")
-                            },
-                            showOnMap = { item ->
-                                if (navItem != null) {
-                                    val updatedNavItem = when (navItem.currentlySelectedPoint?.type) {
-                                        NavigationPointType.START -> navItem.copy(
-                                            startPoint = NavigationPoint(
-                                                latLon = item.latLon,
-                                                address = item.address ?: item.formattedTitle,
-                                                isActionActive = navItem.endPoint != null
-                                            ),
-                                            currentlySelectedPoint = null,
-                                        )
-
-                                        NavigationPointType.INTERMEDIATE -> navItem.intermediatePoints.find { navigationPoint ->
-                                            navigationPoint.uuid == navItem.currentlySelectedPoint?.uuid
-                                        }?.let { intermediatePoint ->
-                                            val updatedIntermediatePoint = intermediatePoint.copy(
-                                                latLon = item.latLon,
-                                                address = item.address ?: item.formattedTitle,
-                                            )
-                                            val updatedIntermediatePoints = navItem.intermediatePoints.map { point ->
-                                                if (point.uuid == updatedIntermediatePoint.uuid) updatedIntermediatePoint else point
-                                            }
-                                            navItem.copy(
-                                                intermediatePoints = updatedIntermediatePoints,
+                            SearchScreen(
+                                searchItem = searchItem,
+                                searchUICore = searchUICore,
+                                onBackClicked = { navController.navigateUp() },
+                                onSearchCategoryClicked = {
+                                    val latLon = getCurrentOrLastKnownLatLon() ?: LatLon(0.0, 0.0)
+                                    val item = SearchItem(
+                                        localName = it?.title,
+                                        desc = it?.desc,
+                                        latLon = latLon,
+                                        itemType = SearchItemType.CATEGORY,
+                                        icon = it?.iconRes ?: commonR.drawable.icon_search,
+                                    )
+                                    val jsonItem = Uri.encode(gson.toJson(item))
+                                    navController.navigate("${Screen.Search.route}/$jsonItem/null")
+                                },
+                                onSearchSubCategoryClicked = {
+                                    val latLon = getCurrentOrLastKnownLatLon() ?: LatLon(0.0, 0.0)
+                                    val item = SearchItem(
+                                        localName = it?.title,
+                                        desc = it?.desc,
+                                        latLon = latLon,
+                                        itemType = SearchItemType.SUB_CATEGORY,
+                                        icon = it?.iconRes ?: commonR.drawable.icon_search,
+                                    )
+                                    val jsonItem = Uri.encode(gson.toJson(item))
+                                    navController.navigate("${Screen.Search.route}/$jsonItem/null")
+                                },
+                                onSearchCityClicked = {
+                                    val latLon = getCurrentOrLastKnownLatLon() ?: LatLon(0.0, 0.0)
+                                    val item = SearchItem(
+                                        localName = it?.title,
+                                        desc = it?.desc,
+                                        latLon = latLon,
+                                        itemType = SearchItemType.CITY,
+                                        icon = it?.iconRes ?: commonR.drawable.icon_search,
+                                    )
+                                    val jsonItem = Uri.encode(gson.toJson(item))
+                                    val jsonNavigationItem = Uri.encode(gson.toJson(navItem))
+                                    navController.navigate("${Screen.SearchCity.route}/$jsonItem/$jsonNavigationItem")
+                                },
+                                showOnMap = { item ->
+                                    if (navItem != null) {
+                                        val updatedNavItem = when (navItem.currentlySelectedPoint?.type) {
+                                            NavigationPointType.START -> navItem.copy(
+                                                startPoint = NavigationPoint(
+                                                    latLon = item.latLon,
+                                                    address = item.address ?: item.formattedTitle,
+                                                    isActionActive = navItem.endPoint != null
+                                                ),
                                                 currentlySelectedPoint = null,
                                             )
-                                        } ?: navItem
 
-                                        NavigationPointType.DESTINATION -> navItem.copy(
-                                            startPoint = navItem.startPoint?.copy(isActionActive = true),
-                                            endPoint = NavigationPoint(
-                                                latLon = item.latLon,
-                                                address = item.address ?: item.formattedTitle,
-                                                isActionActive = navItem.intermediatePoints.size < INTERMEDIATE_POINTS_MAX,
-                                                type = NavigationPointType.DESTINATION
-                                            ),
-                                            currentlySelectedPoint = null,
-                                        )
+                                            NavigationPointType.INTERMEDIATE -> navItem.intermediatePoints.find { navigationPoint ->
+                                                navigationPoint.uuid == navItem.currentlySelectedPoint?.uuid
+                                            }?.let { intermediatePoint ->
+                                                val updatedIntermediatePoint = intermediatePoint.copy(
+                                                    latLon = item.latLon,
+                                                    address = item.address ?: item.formattedTitle,
+                                                )
+                                                val updatedIntermediatePoints = navItem.intermediatePoints.map { point ->
+                                                    if (point.uuid == updatedIntermediatePoint.uuid) updatedIntermediatePoint else point
+                                                }
+                                                navItem.copy(
+                                                    intermediatePoints = updatedIntermediatePoints,
+                                                    currentlySelectedPoint = null,
+                                                )
+                                            } ?: navItem
 
-                                        else -> navItem
-                                    }
-                                    if (navController.currentDestination?.route?.startsWith(Screen.Search.route) == true) {
-                                        navController.previousBackStackEntry?.savedStateHandle?.set(Screen.NAV_ITEM, updatedNavItem)
-                                        navController.popBackStack()
+                                            NavigationPointType.DESTINATION -> navItem.copy(
+                                                startPoint = navItem.startPoint?.copy(isActionActive = true),
+                                                endPoint = NavigationPoint(
+                                                    latLon = item.latLon,
+                                                    address = item.address ?: item.formattedTitle,
+                                                    isActionActive = navItem.intermediatePoints.size < INTERMEDIATE_POINTS_MAX,
+                                                    type = NavigationPointType.DESTINATION
+                                                ),
+                                                currentlySelectedPoint = null,
+                                            )
+
+                                            else -> navItem
+                                        }
+                                        if (navController.currentDestination?.route?.startsWith(Screen.Search.route) == true) {
+                                            navController.previousBackStackEntry?.savedStateHandle?.set(Screen.NAV_ITEM, updatedNavItem)
+                                            navController.navigateUp()
+                                        } else {
+                                            val jsonItem = Uri.encode(gson.toJson(updatedNavItem))
+                                            navController.navigateToMap(navItem = jsonItem)
+                                        }
                                     } else {
+                                        val jsonItem = Uri.encode(gson.toJson(item))
+                                        navController.navigateToMap(searchItem = jsonItem)
+                                    }
+                                },
+                            )
+                        }
+                        composable(
+                            route = Screen.SearchCity.route + Screen.ARG_SEARCH_ITEM + Screen.ARG_NAV_ITEM,
+                            arguments = listOf(
+                                navArgument(Screen.SEARCH_ITEM) {
+                                    nullable = true
+                                    defaultValue = null
+                                    type = SearchItemParamType()
+                                },
+                                navArgument(Screen.NAV_ITEM) {
+                                    nullable = true
+                                    defaultValue = null
+                                    type = NavigationItemParamType()
+                                },
+                            )
+                        ) { backStackEntry ->
+                            val searchItem = backStackEntry.arguments?.getParcelable<SearchItem?>(Screen.SEARCH_ITEM)
+                            val navItem = backStackEntry.arguments?.getParcelable<NavigationItem?>(Screen.NAV_ITEM)
+
+                            val searchHelper = app.searchUICore
+                            val searchUICore = searchHelper?.core
+                            val searchLatLon = mapView?.currentRotatedTileBox?.centerLatLon
+                            var settings = searchLatLon?.let {
+                                searchUICore?.searchSettings?.setOriginalLocation(LatLon(searchLatLon.latitude, searchLatLon.longitude))
+                            }
+                            val locale = app.settings!!.MAP_PREFERRED_LOCALE.get()
+                            val transliterate = app.settings!!.MAP_TRANSLITERATE_NAMES.get()
+                            settings = settings?.setLang(locale, transliterate)
+                            searchUICore?.updateSettings(settings)
+                            SearchAdvancedScreen(
+                                onBackClicked = { navController.navigateUp() },
+                                searchItem = searchItem,
+                                navigationItem = navItem,
+                                searchUICore = searchUICore,
+                                myLocation = {
+                                    getLocation()?.let {
+                                        LatLon(it.latitude, it.longitude)
+                                    }
+                                },
+                                showOnMap = { addressItem ->
+                                    if (navItem != null) {
+                                        val latLon = LatLon(addressItem.lat, addressItem.lon)
+                                        val updatedNavItem = when (navItem.currentlySelectedPoint?.type) {
+                                            NavigationPointType.START -> navItem.copy(
+                                                startPoint = NavigationPoint(
+                                                    latLon,
+                                                    addressItem.address ?: addressItem.formattedTitle,
+                                                    isActionActive = navItem.endPoint != null,
+                                                )
+                                            )
+
+                                            NavigationPointType.INTERMEDIATE -> navItem.intermediatePoints.find { navigationPoint ->
+                                                navigationPoint.uuid == navItem.currentlySelectedPoint?.uuid
+                                            }?.let { intermediatePoint ->
+                                                val updatedIntermediatePoint = intermediatePoint.copy(
+                                                    latLon = latLon,
+                                                    address = addressItem.address ?: addressItem.formattedTitle,
+                                                )
+                                                val updatedIntermediatePoints = navItem.intermediatePoints.map { point ->
+                                                    if (point.uuid == updatedIntermediatePoint.uuid) updatedIntermediatePoint else point
+                                                }
+                                                navItem.copy(
+                                                    intermediatePoints = updatedIntermediatePoints
+                                                )
+                                            } ?: navItem
+
+                                            NavigationPointType.DESTINATION -> navItem.copy(
+                                                startPoint = navItem.startPoint?.copy(isActionActive = true),
+                                                endPoint = NavigationPoint(
+                                                    latLon,
+                                                    addressItem.address ?: addressItem.formattedTitle,
+                                                    isActionActive = navItem.intermediatePoints.size < INTERMEDIATE_POINTS_MAX,
+                                                    type = NavigationPointType.DESTINATION
+                                                )
+                                            )
+
+                                            else -> navItem
+                                        }
                                         val jsonItem = Uri.encode(gson.toJson(updatedNavItem))
                                         navController.navigateToMap(navItem = jsonItem)
-                                    }
-                                } else {
-                                    val jsonItem = Uri.encode(gson.toJson(item))
-                                    navController.navigateToMap(searchItem = jsonItem)
-                                }
-                            },
-                        )
-                    }
-                    composable(
-                        route = Screen.SearchCity.route + Screen.ARG_SEARCH_ITEM + Screen.ARG_NAV_ITEM,
-                        arguments = listOf(
-                            navArgument(Screen.SEARCH_ITEM) {
-                                nullable = true
-                                defaultValue = null
-                                type = SearchItemParamType()
-                            },
-                            navArgument(Screen.NAV_ITEM) {
-                                nullable = true
-                                defaultValue = null
-                                type = NavigationItemParamType()
-                            },
-                        )
-                    ) { backStackEntry ->
-                        val searchItem = backStackEntry.arguments?.getParcelable<SearchItem?>(Screen.SEARCH_ITEM)
-                        val navItem = backStackEntry.arguments?.getParcelable<NavigationItem?>(Screen.NAV_ITEM)
-
-                        val searchHelper = app.searchUICore
-                        val searchUICore = searchHelper?.core
-                        val searchLatLon = mapView?.currentRotatedTileBox?.centerLatLon
-                        var settings = searchLatLon?.let {
-                            searchUICore?.searchSettings?.setOriginalLocation(LatLon(searchLatLon.latitude, searchLatLon.longitude))
-                        }
-                        val locale = app.settings!!.MAP_PREFERRED_LOCALE.get()
-                        val transliterate = app.settings!!.MAP_TRANSLITERATE_NAMES.get()
-                        settings = settings?.setLang(locale, transliterate)
-                        searchUICore?.updateSettings(settings)
-                        SearchAdvancedScreen(
-                            onBackClicked = { navController.navigateUp() },
-                            searchItem = searchItem,
-                            navigationItem = navItem,
-                            searchUICore = searchUICore,
-                            myLocation = {
-                                getLocation()?.let {
-                                    LatLon(it.latitude, it.longitude)
-                                }
-                            },
-                            showOnMap = { addressItem ->
-                                if (navItem != null) {
-                                    val latLon = LatLon(addressItem.lat, addressItem.lon)
-                                    val updatedNavItem = when (navItem.currentlySelectedPoint?.type) {
-                                        NavigationPointType.START -> navItem.copy(
-                                            startPoint = NavigationPoint(
-                                                latLon,
-                                                addressItem.address ?: addressItem.formattedTitle,
-                                                isActionActive = navItem.endPoint != null,
-                                            )
+                                    } else {
+                                        val item = SearchItem(
+                                            localName = addressItem.address,
+                                            desc = addressItem.desc,
+                                            distance = addressItem.distance,
+                                            latLon = LatLon(addressItem.lat, addressItem.lon),
+                                            icon = addressItem.iconRes,
+                                            itemType = addressItem.itemType
                                         )
-
-                                        NavigationPointType.INTERMEDIATE -> navItem.intermediatePoints.find { navigationPoint ->
-                                            navigationPoint.uuid == navItem.currentlySelectedPoint?.uuid
-                                        }?.let { intermediatePoint ->
-                                            val updatedIntermediatePoint = intermediatePoint.copy(
-                                                latLon = latLon,
-                                                address = addressItem.address ?: addressItem.formattedTitle,
-                                            )
-                                            val updatedIntermediatePoints = navItem.intermediatePoints.map { point ->
-                                                if (point.uuid == updatedIntermediatePoint.uuid) updatedIntermediatePoint else point
+                                        val jsonItem = Uri.encode(gson.toJson(item))
+                                        navController.navigateToMap(
+                                            searchItem = jsonItem,
+                                            navOptions = navOptions {
+                                                popUpTo(Screen.SearchCity.route) {
+                                                    saveState = true
+                                                }
+                                                restoreState = true
                                             }
-                                            navItem.copy(
-                                                intermediatePoints = updatedIntermediatePoints
-                                            )
-                                        } ?: navItem
-
-                                        NavigationPointType.DESTINATION -> navItem.copy(
-                                            startPoint = navItem.startPoint?.copy(isActionActive = true),
-                                            endPoint = NavigationPoint(
-                                                latLon,
-                                                addressItem.address ?: addressItem.formattedTitle,
-                                                isActionActive = navItem.intermediatePoints.size < INTERMEDIATE_POINTS_MAX,
-                                                type = NavigationPointType.DESTINATION
-                                            )
                                         )
-
-                                        else -> navItem
                                     }
-                                    val jsonItem = Uri.encode(gson.toJson(updatedNavItem))
-                                    navController.navigateToMap(navItem = jsonItem)
-                                } else {
-                                    val item = SearchItem(
-                                        localName = addressItem.address,
-                                        desc = addressItem.desc,
-                                        distance = addressItem.distance,
-                                        latLon = LatLon(addressItem.lat, addressItem.lon),
-                                        icon = addressItem.iconRes,
-                                        itemType = addressItem.itemType
-                                    )
-                                    val jsonItem = Uri.encode(gson.toJson(item))
-                                    navController.navigateToMap(
-                                        searchItem = jsonItem,
-                                        navOptions = navOptions {
-                                            popUpTo(Screen.SearchCity.route) {
-                                                saveState = true
-                                            }
-                                            restoreState = true
-                                        }
-                                    )
                                 }
-                            }
-                        )
-                    }
-                    composable(Screen.Menu.route) {
-                        MenuScreen { item ->
-                            when (item) {
-                                null -> navController.navigateUp()
-                                // TODO Restore once about feature will be re-designed
-                                // MenuItem.About -> Unit
-                                // TODO Restore once search history feature will be re-designed
-                                // MenuItem.History -> navController.navigate(Screen.SearchHistory.route)
-                                MenuItem.ManageMaps -> navController.navigate(Screen.Download.route)
-                                // TODO Restore once saved location feature will be re-designed
-                                // MenuItem.SavedLocation -> navController.navigate("${Screen.MyPlaces.route}/null")
-                                MenuItem.Navigation -> {
-                                    lifecycleScope.launch(Dispatchers.IO) { clearNavigation() }
-                                    val navigationItem = NavigationItem(
-                                        startPoint = getCurrentOrLastKnownLatLon(allowMapLocation = false)?.let { latLon ->
-                                            NavigationPoint(latLon = latLon, address = "", isCurrentLocation = true)
-                                        },
-                                    )
-
-                                    val jsonItem = Uri.encode(gson.toJson(navigationItem))
-                                    navController.navigateToMap(navItem = jsonItem)
-                                }
-
-                                MenuItem.Settings -> navController.navigate(Screen.Settings.route)
-                            }
+                            )
                         }
-                    }
-                    composable(Screen.Download.route) {
-                        val externalStorageItems = storageHelper.storageItems
-                        externalStorageItems.removeIf { i: StorageItem -> i.type != 1 }
-                        DownloadScreen(
-                            onBackClicked = { navController.navigateUp() },
-                            getIndexFileNames = { app.resourceManager?.indexFileNames ?: emptyMap() },
-                            getIndexFiles = { app.resourceManager?.indexFiles ?: emptyMap() },
-                            getLocalPath = { path -> app.getMapPath(File(externalStorageItems[0].directory), path) },
-                            getSdCardPath = { path ->
-                                if (externalStorageItems.size == 1) null
-                                else app.getMapPath(File(externalStorageItems[1].directory), path)
-                            },
-                            getNameToDisplay = {
-                                app.regions?.getRegionDataByDownloadName(it.substringBeforeLast("."))?.localeName ?: ""
-                            },
-                            reloadIndexFiles = {
-                                app.downloadThread.runReloadIndexFiles(this@MapActivity)
-                            }
-                        )
-                    }
-                    composable(Screen.Settings.route) {
-                        SettingsScreen(
-                            settingsData = SettingsData(
-                                soundEnabled = app.settingsRepository.getSoundEnabled(),
-                                sdCardExists = sdCardExists(),
-                                storageType = storageHelper.currentStorage.getStorageType()
-                            ),
-                            onItemClicked = {},
-                            onItemSwitched = { item ->
+                        composable(Screen.Menu.route) {
+                            MenuScreen { item ->
                                 when (item) {
-                                    is SettingItem.ScreenAlwaysOn -> Unit
-                                    is SettingItem.Sound -> appSettings?.VOICE_MUTE?.set(item.isChecked)
-                                    is SettingItem.WifiOnly -> Unit
-                                }
-                            },
-                            onItemChecked = ::onSettingsItemChecked,
-                            isDownloading = DownloadManager.isDownloading.collectAsState().value,
-                        ) {
-                            navController.navigateUp()
-                        }
-                    }
-                    composable(
-                        route = Screen.MyPlaces.route + Screen.ARG_NAV_ITEM,
-                        arguments = listOf(
-                            navArgument(Screen.NAV_ITEM) {
-                                nullable = true
-                                defaultValue = null
-                                type = NavigationItemParamType()
-                            }
-                        )
-                    ) {
-                        val navigationItem = it.arguments?.getParcelable<NavigationItem?>(Screen.NAV_ITEM)
-                        MyPlacesScreen(
-                            onInfoClicked = { myPlace ->
-                                val jsonItem = Uri.encode(gson.toJson(myPlace))
-                                navController.navigate("${Screen.AddMyPlace.route}/$jsonItem/true")
-                            },
-                            onItemClicked = { myPlace ->
-                                if (navigationItem != null) {
-                                    if (myPlace.lat == null && myPlace.lng == null) return@MyPlacesScreen
-
-                                    val latLon = LatLon(myPlace.lat!!, myPlace.lng!!)
-                                    val updatedNavItem = when (navigationItem.currentlySelectedPoint?.type) {
-                                        NavigationPointType.START -> navigationItem.copy(
-                                            startPoint = NavigationPoint(
-                                                latLon,
-                                                address = if (myPlace.address.isNullOrEmpty()) myPlace.formattedTitle else myPlace.address.toString(),
-                                                isActionActive = navigationItem.endPoint != null
-                                            ),
-                                            currentlySelectedPoint = null,
+                                    null -> navController.navigateUp()
+                                    // TODO Restore once about feature will be re-designed
+                                    // MenuItem.About -> Unit
+                                    // TODO Restore once search history feature will be re-designed
+                                    // MenuItem.History -> navController.navigate(Screen.SearchHistory.route)
+                                    MenuItem.ManageMaps -> navController.navigateToDownload()
+                                    // TODO Restore once saved location feature will be re-designed
+                                    // MenuItem.SavedLocation -> navController.navigate("${Screen.MyPlaces.route}/null")
+                                    MenuItem.Navigation -> {
+                                        lifecycleScope.launch(Dispatchers.IO) { clearNavigation() }
+                                        val navigationItem = NavigationItem(
+                                            startPoint = getCurrentOrLastKnownLatLon(allowMapLocation = false)?.let { latLon ->
+                                                NavigationPoint(latLon = latLon, address = "", isCurrentLocation = true)
+                                            },
                                         )
 
-                                        NavigationPointType.INTERMEDIATE -> navigationItem.intermediatePoints.find { navigationPoint ->
-                                            navigationPoint.uuid == navigationItem.currentlySelectedPoint?.uuid
-                                        }?.let { intermediatePoint ->
-                                            val updatedIntermediatePoint = intermediatePoint.copy(
-                                                latLon = latLon,
-                                                address = if (myPlace.address.isNullOrEmpty()) myPlace.formattedTitle else myPlace.address.toString(),
-                                            )
-                                            val updatedIntermediatePoints = navigationItem.intermediatePoints.map { point ->
-                                                if (point.uuid == updatedIntermediatePoint.uuid) updatedIntermediatePoint else point
-                                            }
-                                            navigationItem.copy(
-                                                intermediatePoints = updatedIntermediatePoints,
+                                        val jsonItem = Uri.encode(gson.toJson(navigationItem))
+                                        navController.navigateToMap(navItem = jsonItem)
+                                    }
+
+                                    MenuItem.Settings -> navController.navigate(Screen.Settings.route)
+                                }
+                            }
+                        }
+                        composable(
+                            Screen.Download.route + Screen.ARG_BOOL_FLAG,
+                            arguments = listOf(
+                                navArgument(Screen.ITEM_FLAG) {
+                                    defaultValue = false
+                                    type = NavType.BoolType
+                                }
+                            )
+                        ) {
+                            val externalStorageItems = storageHelper.storageItems
+                            externalStorageItems.removeIf { i: StorageItem -> i.type != 1 }
+                            DownloadScreen(
+                                onBackClicked = { navController.navigateUp() },
+                                onOpenSettingsClicked = { navController.navigate(Screen.Settings.route) },
+                                onFinishInitialSetup = finishOnboarding,
+                                getIndexFileNames = { app.resourceManager?.indexFileNames ?: emptyMap() },
+                                getIndexFiles = { app.resourceManager?.indexFiles ?: emptyMap() },
+                                getLocalPath = { path -> app.getMapPath(File(externalStorageItems[0].directory), path) },
+                                getSdCardPath = { path ->
+                                    if (externalStorageItems.size == 1) null
+                                    else app.getMapPath(File(externalStorageItems[1].directory), path)
+                                },
+                                getNameToDisplay = {
+                                    app.regions?.getRegionDataByDownloadName(it.substringBeforeLast("."))?.localeName ?: ""
+                                },
+                                reloadIndexFiles = {
+                                    app.downloadThread.runReloadIndexFiles(this@MapActivity)
+                                }
+                            )
+                        }
+                        composable(Screen.Settings.route) {
+                            SettingsScreen(
+                                settingsData = SettingsData(
+                                    soundEnabled = app.settingsRepository.getSoundEnabled(),
+                                    sdCardExists = sdCardExists(),
+                                    storageType = storageHelper.currentStorage.getStorageType()
+                                ),
+                                mapActivitySnackbarHostState = snackbarHostState,
+                                onItemClicked = {},
+                                onItemSwitched = { item ->
+                                    when (item) {
+                                        is SettingItem.ScreenAlwaysOn -> Unit
+                                        is SettingItem.Sound -> appSettings?.VOICE_MUTE?.set(item.isChecked)
+                                        is SettingItem.WifiOnly -> Unit
+                                        is SettingItem.MapUpdatesBadge -> Unit
+                                    }
+                                },
+                                onItemChecked = ::onSettingsItemChecked,
+                                isDownloading = DownloadManager.isDownloading.collectAsState().value,
+                            ) {
+                                navController.navigateUp()
+                            }
+                        }
+                        composable(
+                            route = Screen.MyPlaces.route + Screen.ARG_NAV_ITEM,
+                            arguments = listOf(
+                                navArgument(Screen.NAV_ITEM) {
+                                    nullable = true
+                                    defaultValue = null
+                                    type = NavigationItemParamType()
+                                }
+                            )
+                        ) {
+                            val navigationItem = it.arguments?.getParcelable<NavigationItem?>(Screen.NAV_ITEM)
+                            MyPlacesScreen(
+                                onInfoClicked = { myPlace ->
+                                    val jsonItem = Uri.encode(gson.toJson(myPlace))
+                                    navController.navigate("${Screen.AddMyPlace.route}/$jsonItem/true")
+                                },
+                                onItemClicked = { myPlace ->
+                                    if (navigationItem != null) {
+                                        if (myPlace.lat == null && myPlace.lng == null) return@MyPlacesScreen
+
+                                        val latLon = LatLon(myPlace.lat!!, myPlace.lng!!)
+                                        val updatedNavItem = when (navigationItem.currentlySelectedPoint?.type) {
+                                            NavigationPointType.START -> navigationItem.copy(
+                                                startPoint = NavigationPoint(
+                                                    latLon,
+                                                    address = if (myPlace.address.isNullOrEmpty()) myPlace.formattedTitle else myPlace.address.toString(),
+                                                    isActionActive = navigationItem.endPoint != null
+                                                ),
                                                 currentlySelectedPoint = null,
                                             )
-                                        } ?: navigationItem
 
-                                        NavigationPointType.DESTINATION -> navigationItem.copy(
-                                            startPoint = navigationItem.startPoint?.copy(isActionActive = true),
-                                            endPoint = NavigationPoint(
-                                                latLon,
-                                                address = if (myPlace.address.isNullOrEmpty()) myPlace.formattedTitle else myPlace.address.toString(),
-                                                isActionActive = navigationItem.intermediatePoints.size < INTERMEDIATE_POINTS_MAX,
-                                                type = NavigationPointType.DESTINATION
-                                            ),
-                                            currentlySelectedPoint = null,
-                                        )
+                                            NavigationPointType.INTERMEDIATE -> navigationItem.intermediatePoints.find { navigationPoint ->
+                                                navigationPoint.uuid == navigationItem.currentlySelectedPoint?.uuid
+                                            }?.let { intermediatePoint ->
+                                                val updatedIntermediatePoint = intermediatePoint.copy(
+                                                    latLon = latLon,
+                                                    address = if (myPlace.address.isNullOrEmpty()) myPlace.formattedTitle else myPlace.address.toString(),
+                                                )
+                                                val updatedIntermediatePoints = navigationItem.intermediatePoints.map { point ->
+                                                    if (point.uuid == updatedIntermediatePoint.uuid) updatedIntermediatePoint else point
+                                                }
+                                                navigationItem.copy(
+                                                    intermediatePoints = updatedIntermediatePoints,
+                                                    currentlySelectedPoint = null,
+                                                )
+                                            } ?: navigationItem
 
-                                        else -> navigationItem
+                                            NavigationPointType.DESTINATION -> navigationItem.copy(
+                                                startPoint = navigationItem.startPoint?.copy(isActionActive = true),
+                                                endPoint = NavigationPoint(
+                                                    latLon,
+                                                    address = if (myPlace.address.isNullOrEmpty()) myPlace.formattedTitle else myPlace.address.toString(),
+                                                    isActionActive = navigationItem.intermediatePoints.size < INTERMEDIATE_POINTS_MAX,
+                                                    type = NavigationPointType.DESTINATION
+                                                ),
+                                                currentlySelectedPoint = null,
+                                            )
+
+                                            else -> navigationItem
+                                        }
+                                        val jsonItem = Uri.encode(gson.toJson(updatedNavItem))
+                                        navController.navigateToMap(navItem = jsonItem)
+                                    } else {
+                                        val jsonItem = Uri.encode(gson.toJson(myPlace.toSearchItem()))
+                                        navController.navigateToMap(searchItem = jsonItem)
                                     }
-                                    val jsonItem = Uri.encode(gson.toJson(updatedNavItem))
-                                    navController.navigateToMap(navItem = jsonItem)
-                                } else {
-                                    val jsonItem = Uri.encode(gson.toJson(myPlace.toSearchItem()))
+                                },
+                            ) {
+                                navController.navigateUp()
+                            }
+                        }
+                        composable(
+                            Screen.AddMyPlace.route + Screen.ARG_ITEM + Screen.ARG_BOOL_FLAG,
+                            arguments = listOf(
+                                navArgument(Screen.ITEM) {
+                                    nullable = true
+                                    defaultValue = null
+                                    type = SavedPlaceDataParamType()
+                                },
+                                navArgument(Screen.ITEM_FLAG) {
+                                    defaultValue = false
+                                    type = NavType.BoolType
+                                }
+                            )
+                        ) { backStackEntry ->
+                            val myPlaceItem = backStackEntry.arguments?.getParcelable<MyPlaceItem?>(Screen.ITEM)
+                            val isEditMode = backStackEntry.arguments?.getBoolean(Screen.ITEM_FLAG) ?: false
+                            AddMyPlaceScreen(
+                                myPlaceItem = myPlaceItem,
+                                isEditMode = isEditMode,
+                                onCloseClicked = { navController.navigateUp() },
+                                hideKeyboard = {
+                                    val view = this@MapActivity.currentFocus
+                                    if (view != null) {
+                                        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+                                        imm.hideSoftInputFromWindow(view.windowToken, 0)
+                                    }
+                                },
+                            ) { modifiedPlace ->
+                                val jsonItem = Uri.encode(gson.toJson(modifiedPlace?.toSearchItem()))
+                                if (isEditMode) navController.navigateUp()
+                                else navController.navigateToMap(searchItem = jsonItem)
+                            }
+                        }
+                        composable(Screen.MapTypes.route) {
+                            MapTypesScreen(
+                                onItemClicked = {
+                                    when (it.mapType) {
+                                        MapType.DRIVING -> {
+                                            routingHelper?.appMode = ApplicationMode.CAR
+                                        }
+
+                                        MapType.WALKING -> {
+                                            routingHelper?.appMode = ApplicationMode.PEDESTRIAN
+                                        }
+
+                                        MapType.CYCLING -> {
+                                            routingHelper?.appMode = ApplicationMode.BICYCLE
+                                        }
+                                    }
+                                    mapTypesPreference.setMapType(it.mapType)
+                                    routingHelper?.onSettingsChanged(true)
+                                },
+                                onBackClicked = {
+                                    navController.navigateUp()
+                                },
+                                mapTypesData = MapTypesData(mapTypesPreference.getMapType())
+                            )
+                        }
+                        composable(Screen.SearchHistory.route) {
+                            SearchHistoryScreen(
+                                onBackClicked = {
+                                    navController.navigateUp()
+                                },
+                                onItemClicked = {
+                                    val item = SearchItem(
+                                        localName = it.title,
+                                        desc = it.desc,
+                                        latLon = LatLon(it.lat, it.lon),
+                                        itemType = SearchItemType.POI,
+                                        icon = it.iconRes,
+                                        distance = it.distance,
+                                        address = it.address
+                                    )
+                                    val jsonItem = Uri.encode(gson.toJson(item))
                                     navController.navigateToMap(searchItem = jsonItem)
                                 }
-                            },
-                        ) {
-                            navController.navigateUp()
+                            )
+                        }
+                        composable(Screen.RequiredMaps.route + Screen.ARG_MAP_NAMES) {
+                            RequiredMapsScreen(
+                                onBackClicked = { navController.navigateUp() },
+                            )
                         }
                     }
-                    composable(
-                        Screen.AddMyPlace.route + Screen.ARG_ITEM + Screen.ARG_BOOL_FLAG,
-                        arguments = listOf(
-                            navArgument(Screen.ITEM) {
-                                nullable = true
-                                defaultValue = null
-                                type = SavedPlaceDataParamType()
-                            },
-                            navArgument(Screen.ITEM_FLAG) {
-                                defaultValue = false
-                                type = NavType.BoolType
-                            }
-                        )
-                    ) { backStackEntry ->
-                        val myPlaceItem = backStackEntry.arguments?.getParcelable<MyPlaceItem?>(Screen.ITEM)
-                        val isEditMode = backStackEntry.arguments?.getBoolean(Screen.ITEM_FLAG) ?: false
-                        AddMyPlaceScreen(
-                            myPlaceItem = myPlaceItem,
-                            isEditMode = isEditMode,
-                            onCloseClicked = { navController.navigateUp() },
-                            hideKeyboard = {
-                                val view = this@MapActivity.currentFocus
-                                if (view != null) {
-                                    val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-                                    imm.hideSoftInputFromWindow(view.windowToken, 0)
-                                }
-                            },
-                        ) { modifiedPlace ->
-                            val jsonItem = Uri.encode(gson.toJson(modifiedPlace?.toSearchItem()))
-                            if (isEditMode) navController.navigateUp()
-                            else navController.navigateToMap(searchItem = jsonItem)
-                        }
-                    }
-                    composable(Screen.MapTypes.route) {
-                        MapTypesScreen(
-                            onItemClicked = {
-                                when (it.mapType) {
-                                    MapType.DRIVING -> {
-                                        routingHelper?.appMode = ApplicationMode.CAR
-                                    }
 
-                                    MapType.WALKING -> {
-                                        routingHelper?.appMode = ApplicationMode.PEDESTRIAN
-                                    }
-
-                                    MapType.CYCLING -> {
-                                        routingHelper?.appMode = ApplicationMode.BICYCLE
-                                    }
-                                }
-                                mapTypesPreference.setMapType(it.mapType)
-                                routingHelper?.onSettingsChanged(true)
-                            },
-                            onBackClicked = {
-                                navController.popBackStack()
-                            },
-                            mapTypesData = MapTypesData(mapTypesPreference.getMapType())
-                        )
-                    }
-                    composable(Screen.SearchHistory.route) {
-                        SearchHistoryScreen(
-                            onBackClicked = {
-                                navController.popBackStack()
-                            },
-                            onItemClicked = {
-                                val item = SearchItem(
-                                    localName = it.title,
-                                    desc = it.desc,
-                                    latLon = LatLon(it.lat, it.lon),
-                                    itemType = SearchItemType.POI,
-                                    icon = it.iconRes,
-                                    distance = it.distance,
-                                    address = it.address
-                                )
-                                val jsonItem = Uri.encode(gson.toJson(item))
-                                navController.navigateToMap(searchItem = jsonItem)
-                            }
-                        )
-                    }
-                    composable(Screen.RequiredMaps.route + Screen.ARG_MAP_NAMES) {
-                        RequiredMapsScreen(
-                            onBackClicked = { navController.popBackStack() },
-                        )
-                    }
+                    NoAnimationSnackbarHost(
+                        hostState = snackbarHostState,
+                        leadingIconResId = commonR.drawable.ic_offline_plus,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
                 }
+
             }
         }
 
@@ -1004,16 +1107,7 @@ class MapActivity : OsmandActionBarActivity(), DownloadEvents, IRouteInformation
     }
 
     private fun onSettingsItemChecked(item: SettingItemAction.Checkable.CheckableItem) {
-        val metricSystemKey = "default_metric_system"
         when (item) {
-            is SettingItemAction.Checkable.CheckableItem.Kilometers -> {
-                appSettings?.setPreferenceForAllModes(metricSystemKey, MetricsConstants.KILOMETERS_AND_METERS)
-                return
-            }
-            is SettingItemAction.Checkable.CheckableItem.Miles -> {
-                appSettings?.setPreferenceForAllModes(metricSystemKey, MetricsConstants.MILES_AND_FEET)
-                return
-            }
             is SettingItemAction.Checkable.CheckableItem.Card,
             is SettingItemAction.Checkable.CheckableItem.Phone -> {
                 val externalStorageItems = storageHelper.storageItems.filter { it.type == 1 }
@@ -1026,10 +1120,10 @@ class MapActivity : OsmandActionBarActivity(), DownloadEvents, IRouteInformation
                 val newDirectoryFile = File(newDirectory)
                 if (FileUtils.isWritable(newDirectoryFile)) {
                     app.setExternalStorageDirectory(storage.type, newDirectory)
-                    app.resourceManager?.reloadIndexesAsync(IProgress.EMPTY_PROGRESS, null)
                     storageHelper.updateStorageItems()
                 }
             }
+
             else -> Unit
         }
     }
@@ -1075,7 +1169,7 @@ class MapActivity : OsmandActionBarActivity(), DownloadEvents, IRouteInformation
                         null,
                         searchItem.formattedTitle
                     )
-                    mapView?.apply { setIntZoom(max(zoom, 15)) }
+                    mapView?.apply { setIntZoom(max(zoom, DEFAULT_ZOOM_LEVEL)) }
                 }
             }
         }
@@ -1122,8 +1216,7 @@ class MapActivity : OsmandActionBarActivity(), DownloadEvents, IRouteInformation
     }
 
     private fun clearNavigation() {
-        routingHelper?.clearCurrentRoute(null, emptyList())
-        app.targetPointsHelper?.removeAllWayPoints(false, false)
+        app.stopNavigation()
         removeAllMarkers()
         mapView?.setRotateValue(0f, true)
         appSettings?.lastKnownMapRotation = 0f
@@ -1182,17 +1275,16 @@ class MapActivity : OsmandActionBarActivity(), DownloadEvents, IRouteInformation
             initListener = object : AppInitializeListener {
                 var renderingViewSetup = false
                 override fun onProgress(init: AppInitializer, event: InitEvents) {
-
-                    val openGlInitialized =
-                        event == InitEvents.NATIVE_OPEN_GL_INITIALIZED && NativeCoreContext.isInit()
-                    if ((openGlInitialized || event == InitEvents.NATIVE_INITIALIZED) && !renderingViewSetup) {
-                        lifecycleScope.launch {
-                            app.osmandMap?.setupRenderingView()
-                            renderingViewSetup = true
-                        }
-                    }
                     if (event == InitEvents.MAPS_INITIALIZED) {
-                        // TODO investigate if this false cause any issues!
+                        // Native renderer is disabled (@see net.osmand.plus.render.MapRenderRepositories.loadMap),
+                        // so SurfaceView setup has no dependency on native core.
+                        // Trigger on MAPS_INITIALIZED to start rendering (saves waiting for initNativeCore/NATIVE_INITIALIZED).
+                        if (!renderingViewSetup) {
+                            lifecycleScope.launch {
+                                app.osmandMap?.setupRenderingView()
+                                renderingViewSetup = true
+                            }
+                        }
                         mapView?.refreshMap(false)
                     }
                     if (event == InitEvents.FAVORITES_INITIALIZED) {
@@ -1486,6 +1578,8 @@ class MapActivity : OsmandActionBarActivity(), DownloadEvents, IRouteInformation
     companion object {
         const val INTENT_KEY_PARENT_MAP_ACTIVITY = "intent_parent_map_activity_key"
         const val INTENT_PARAMS = "intent_prarams"
+        const val PEDESTRIAN_ZOOM_LEVEL = 18
+        const val DEFAULT_ZOOM_LEVEL = 15
         private var prevActivityIntent: Intent? = null
 
         @JvmOverloads

@@ -87,15 +87,25 @@ object MissingMapsChecker {
                 }
 
                 // Ignore super regions, as we don't support downloading them.
-                if (!isDownloaded && region.subregions.isEmpty()) {
-                    missingWorldRegionsForPoint.add(region.regionDownloadName)
-                } else if (isDownloaded) {
-                    hasAnyRegionDownloaded = true
+
+                when {
+                    !isDownloaded && region.subregions.isEmpty() -> {
+                        missingWorldRegionsForPoint.add(region.regionDownloadName)
+                    }
+                    !isDownloaded && region.regionFullName == PORTUGAL_REGION_ID -> {
+                        // Portugal has subregions (Madeira, Azores) but also has its own downloadable map for mainland.
+                        // Add Portugal to missing regions; it will be excluded later if a subregion is also present.
+                        missingWorldRegionsForPoint.add(region.regionDownloadName)
+                    }
+                    isDownloaded -> {
+                        hasAnyRegionDownloaded = true
+                    }
                 }
 
                 /* If getWorldRegionsAt returns region and its superregion we want to exclude superregion
-                because it doesn't have its own downloadable map (eg. poland_europe). The only exception is Portugal. */
-                if (region.level > 2 && region.superregion != null && region.superregion.regionFullName != PORTUGAL_REGION_ID) {
+                because it doesn't have its own downloadable map (eg. poland_europe).
+                For Portugal subregions (Madeira, Azores) we also exclude mainland Portugal in favor of the subregion. */
+                if (region.level > 2 && region.superregion != null) {
                     region.superregion.regionDownloadName?.let {
                         missingWorldRegionsToExcludeForPoint.add(it)
                     }

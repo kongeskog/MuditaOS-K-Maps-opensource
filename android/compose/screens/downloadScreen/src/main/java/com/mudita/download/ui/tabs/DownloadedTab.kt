@@ -28,6 +28,7 @@ import com.mudita.download.repository.models.LocalIndex
 import com.mudita.download.repository.models.MapFile
 import com.mudita.download.repository.models.Resource
 import com.mudita.download.ui.DownloadViewModel
+import com.mudita.download.ui.DownloadViewModel.DownloadState.TabLoadingStatus
 import com.mudita.download.ui.components.DownloadedMapItemView
 import com.mudita.download.ui.dialogs.DeleteMapDialog
 import com.mudita.kompakt.commonUi.KompaktTypography500
@@ -38,6 +39,7 @@ import com.mudita.kompakt.commonUi.components.button.KompaktSecondaryButton
 import com.mudita.kompakt.commonUi.components.fakeScroll.KompaktLazyFakeScroll
 import com.mudita.kompakt.commonUi.components.fakeScroll.canScroll
 import com.mudita.map.common.download.DownloadingState
+import com.mudita.map.common.ui.KompaktAnimatedLoadingLayout
 import com.mudita.maps.frontitude.R
 
 @Composable
@@ -53,62 +55,98 @@ fun DownloadedTab(
     isEditMode: Boolean = false
 ) {
     val downloadState by downloadViewModel.uiState.collectAsState()
+
+    when (downloadState.downloadTabLoadingStatus) {
+        TabLoadingStatus.INITIALIZING -> Unit
+
+        TabLoadingStatus.LOADING -> KompaktAnimatedLoadingLayout(
+            text = R.string.maps_other_status_loadingyourmaps
+        )
+
+        TabLoadingStatus.FINISHED -> {
+            if (maps.isEmpty()) {
+                DownloadedMapsEmptyScreen(
+                    onBrowseMapsClick = onGoToAllMapsClicked
+                )
+            } else {
+                DownloadMapsContentScreen(
+                    downloadViewModel = downloadViewModel,
+                    downloadState = downloadState,
+                    maps = maps,
+                    getNameToDisplay = getNameToDisplay,
+                    updateMap = updateMap,
+                    onItemClicked = onItemClicked,
+                    cancelDownload = cancelDownload,
+                    onErrorClicked = onErrorClicked,
+                    isEditMode = isEditMode,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadMapsContentScreen(
+    downloadViewModel: DownloadViewModel,
+    downloadState: DownloadViewModel.DownloadState,
+    maps: List<MapFile> = emptyList(),
+    getNameToDisplay: (fileName: String) -> String,
+    updateMap: (localMap: LocalIndex) -> Unit,
+    onItemClicked: (Resource) -> Unit,
+    cancelDownload: (DownloadItem) -> Unit,
+    onErrorClicked: (MapFile, DownloadingState.ErrorState) -> Unit,
+    isEditMode: Boolean = false
+) {
     var mapToDelete: MapFile? by remember { mutableStateOf(null) }
     val listState = rememberLazyListState()
 
-    if (maps.isEmpty()) {
-        DownloadedMapsEmptyScreen(
-            onBrowseMapsClick = onGoToAllMapsClicked
-        )
-    } else {
-        Box {
-            KompaktLazyFakeScroll(
-                listState = listState,
-                content = {
-                    items(maps) { mapItem ->
-                        DownloadedMapItemView(
-                            item = mapItem,
-                            downloadViewModel = downloadViewModel,
-                            downloadState = downloadState,
-                            isEditMode = isEditMode,
-                            canScroll = listState.canScroll,
-                            getNameToDisplay = getNameToDisplay,
-                            mapToDelete = { mapToDelete = it },
-                            updateMap = { updateMap(it) },
-                            onItemClicked = { onItemClicked(it) },
-                            onErrorClicked = onErrorClicked
+    Box {
+        KompaktLazyFakeScroll(
+            listState = listState,
+            content = {
+                items(maps) { mapItem ->
+                    DownloadedMapItemView(
+                        item = mapItem,
+                        downloadViewModel = downloadViewModel,
+                        downloadState = downloadState,
+                        isEditMode = isEditMode,
+                        canScroll = listState.canScroll,
+                        getNameToDisplay = getNameToDisplay,
+                        mapToDelete = { mapToDelete = it },
+                        updateMap = { updateMap(it) },
+                        onItemClicked = { onItemClicked(it) },
+                        onErrorClicked = onErrorClicked
+                    )
+                    if (maps.indexOf(mapItem) != maps.lastIndex) {
+                        DashedHorizontalDivider(
+                            color = colorGray_5,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp)
                         )
-                        if (maps.indexOf(mapItem) != maps.lastIndex) {
-                            DashedHorizontalDivider(
-                                color = colorGray_5,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp)
-                            )
-                        } else {
-                            Spacer(modifier = Modifier.height(8.dp))
-                        }
+                    } else {
+                        Spacer(modifier = Modifier.height(8.dp))
                     }
                 }
-            )
-            mapToDelete?.let {
-                DeleteMapDialog(
-                    onKeepMap = { mapToDelete = null },
-                    onRemoveMap = {
-                        when (it) {
-                            is DownloadItem -> {
-                                cancelDownload(it)
-                                downloadViewModel.onDownloadCanceled()
-                            }
-                            is LocalIndex -> {
-                                downloadViewModel.deleteMap(it)
-                            }
-                        }
-                        mapToDelete = null
-                    },
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                )
             }
+        )
+        mapToDelete?.let {
+            DeleteMapDialog(
+                onKeepMap = { mapToDelete = null },
+                onRemoveMap = {
+                    when (it) {
+                        is DownloadItem -> {
+                            cancelDownload(it)
+                            downloadViewModel.onDownloadCanceled()
+                        }
+                        is LocalIndex -> {
+                            downloadViewModel.deleteMap(it)
+                        }
+                    }
+                    mapToDelete = null
+                },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
         }
     }
 }
@@ -144,7 +182,7 @@ private fun DownloadedMapsEmptyScreen(
 
 @Composable
 @Preview(backgroundColor = 0xffffffff, showBackground = true)
-fun DownloadedMapsEmptyScreenPreview() {
+private fun DownloadedMapsEmptyScreenPreview() {
     DownloadedMapsEmptyScreen(
         onBrowseMapsClick = {}
     )

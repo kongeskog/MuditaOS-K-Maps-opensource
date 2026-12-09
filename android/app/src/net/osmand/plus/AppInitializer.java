@@ -46,7 +46,6 @@ import net.osmand.plus.poi.PoiFiltersHelper;
 import net.osmand.plus.quickaction.QuickActionRegistry;
 import net.osmand.plus.render.NativeOsmandLibrary;
 import net.osmand.plus.render.RendererRegistry;
-import net.osmand.plus.render.TravelRendererHelper;
 import net.osmand.plus.resources.ResourceManager;
 import net.osmand.plus.routepreparationmenu.RoutingOptionsHelper;
 import net.osmand.plus.routing.AvoidRoadsHelper;
@@ -80,6 +79,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -203,7 +203,7 @@ public class AppInitializer implements IProgress {
                             new FileOutputStream(file));
                 }
                 app.getRegions().prepareFile(file.getAbsolutePath());
-                DownloadManager.INSTANCE.setAppRegions(app.getRegions());
+                DownloadManager.INSTANCE.setRegionsLoaded();
             } catch (Exception e) {
 				warnings.add(e.getMessage());
 				file.delete(); // recreate file
@@ -255,7 +255,6 @@ public class AppInitializer implements IProgress {
 		app.setWaypointHelper(startupInit(new WaypointHelper(app), WaypointHelper.class));
 		app.aidlApi = startupInit(new OsmandAidlApi(app), OsmandAidlApi.class);
 
-		app.setRegions(startupInit(new OsmandRegions(), OsmandRegions.class));
 		updateRegionVars();
 
 		app.setPoiFilters(startupInit(new PoiFiltersHelper(app), PoiFiltersHelper.class));
@@ -268,7 +267,8 @@ public class AppInitializer implements IProgress {
 		app.setMapViewTrackingUtilities(startupInit(new MapViewTrackingUtilities(app), MapViewTrackingUtilities.class));
 		app.setOsmandMap(startupInit(new OsmandMap(app), OsmandMap.class));
 
-		app.setTravelRendererHelper(startupInit(new TravelRendererHelper(app), TravelRendererHelper.class));
+		// Travel guides are not used in Mudita Maps — disabled to avoid redundant reindexing on startup
+		// app.setTravelRendererHelper(startupInit(new TravelRendererHelper(app), TravelRendererHelper.class));
 
 		app.setFileSettingsHelper(startupInit(new FileSettingsHelper(app), FileSettingsHelper.class));
 		app.setQuickActionRegistry(startupInit(new QuickActionRegistry(app.getSettings()), QuickActionRegistry.class));
@@ -303,7 +303,7 @@ public class AppInitializer implements IProgress {
 			} else if (WorldRegion.CENTRAL_AMERICA_REGION_ID.equals(id)) {
 				return app.getString(string.maps_label_centralamerica);
 			} else if (WorldRegion.EUROPE_REGION_ID.equals(id)) {
-				return app.getString(string.settings_all_label_europe);
+				return app.getString(string.maps_label_europe);
 			} else if (WorldRegion.RUSSIA_REGION_ID.equals(id)) {
 				return app.getString(string.maps_label_russia);
 			} else if (WorldRegion.NORTH_AMERICA_REGION_ID.equals(id)) {
@@ -455,9 +455,7 @@ public class AppInitializer implements IProgress {
 			app.getMapMarkersHelper().syncAllGroups();
 			app.getSearchUICore().initSearchUICore();
 			DownloadManager.INSTANCE.setReindexMaps(map -> {
-				List<File> maps = new ArrayList<>();
-				maps.add(map);
-				app.getResourceManager().indexingMaps(null, maps);
+				app.getResourceManager().indexingMaps(null, Collections.singletonList(map));
 				return Unit.INSTANCE;
 			});
 		} catch (RuntimeException e) {
@@ -562,8 +560,8 @@ public class AppInitializer implements IProgress {
 				if (!initialized) {
 					LOG.info("Native library could not be loaded!");
 				} else {
-					File ls = app.getAppPath("fonts");
-					lib.loadFontData(ls);
+					File fontsDir = app.getLocalAppPath(IndexConstants.FONT_INDEX_DIR);
+					lib.loadFontData(fontsDir);
 				}
 
 			}

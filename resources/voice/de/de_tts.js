@@ -17,8 +17,7 @@ var tts;
 ////////////////////////////////////////////////////////////////
 function populateDictionary(tts) {
 	// ROUTE CALCULATED
-	dictionary["route_is1"] = tts ? "Die berechnete Strecke ist" : "route_is1.mp3";
-	dictionary["route_is2"] = tts ? "lang" : "route_is2.mp3";
+	dictionary["route_is"] = tts ? "Die berechnete Strecke ist" : "route_is.mp3";
 	dictionary["route_calculate"] = tts ? "Route neu berechnet" : "route_calculate.mp3";
 	dictionary["distance"] = tts ? "die Entfernung beträgt" : "distance.mp3";
 
@@ -115,27 +114,27 @@ function populateDictionary(tts) {
 	dictionary["toward"] = tts ? "Richtung" : "toward.mp3"; // "zu " gives wrong results in many cases
 
 	// DISTANCE UNIT SUPPORT
-	dictionary["meters_nominativ"] = tts ? "Meter" : "meters_nominativ.mp3";
-	dictionary["meters_dativ"] = tts ? "Metern" : "meters_dativ.mp3";
-	dictionary["around_1_kilometer_nominativ"] = tts ? "zirka einen Kilometer" : "around_1_kilometer_nominativ.mp3";
-	dictionary["around_1_kilometer_dativ"] = tts ? "zirka einem Kilometer" : "around_1_kilometer_dativ.mp3";
+	dictionary["meters_nominativ"] = tts ? "Meter" : "meters.mp3";
+	dictionary["meters_dativ"] = tts ? "Metern" : "meters.mp3";
+	dictionary["around_1_kilometer_nominativ"] = tts ? "zirka einen Kilometer" : "around_1_kilometer.mp3";
+	dictionary["around_1_kilometer_dativ"] = tts ? "zirka einem Kilometer" : "around_1_kilometer.mp3";
 	dictionary["around"] = tts ? "zirka" : "around.mp3";
-	dictionary["kilometers_nominativ"] = tts ? "Kilometer" : "kilometers_nominativ.mp3";
-	dictionary["kilometers_dativ"] = tts ? "Kilometern" : "kilometers_dativ.mp3";
+	dictionary["kilometers_nominativ"] = tts ? "Kilometer" : "kilometers.mp3";
+	dictionary["kilometers_dativ"] = tts ? "Kilometern" : "kilometers.mp3";
 
-	dictionary["feet_nominativ"] = tts ? "Fuss" : "feet_nominativ.mp3";
-	dictionary["feet_dativ"] = tts ? "Fuss" : "feet_dativ.mp3";
-	dictionary["1_tenth_of_a_mile_nominativ"] = tts ? "eine Zehntel Meile" : "1_tenth_of_a_mile_nominativ.mp3";
-	dictionary["1_tenth_of_a_mile_dativ"] = tts ? "einer Zehntel Meile" : "1_tenth_of_a_mile_dativ.mp3";
-	dictionary["tenths_of_a_mile_nominativ"] = tts ? "Zehntel Meilen" : "tenths_of_a_mile_nominativ.mp3";
-	dictionary["tenths_of_a_mile_dativ"] = tts ? "Zehntel Meilen" : "tenths_of_a_mile_dativ.mp3";
-	dictionary["around_1_mile_nominativ"] = tts ? "zirka eine Meile" : "around_1_mile_nominativ.mp3";
-	dictionary["around_1_mile_dativ"] = tts ? "zirka einer Meile" : "around_1_mile_dativ.mp3";
-	dictionary["miles_nominativ"] = tts ? "Meilen" : "miles_nominativ.mp3";
-	dictionary["miles_dativ"] = tts ? "Meilen" : "miles_dativ.mp3";
+	dictionary["feet_nominativ"] = tts ? "Fuss" : "feet.mp3";
+	dictionary["feet_dativ"] = tts ? "Fuss" : "feet.mp3";
+	dictionary["1_tenth_of_a_mile_nominativ"] = tts ? "eine Zehntel Meile" : "1_tenth_of_a_mile.mp3";
+	dictionary["1_tenth_of_a_mile_dativ"] = tts ? "einer Zehntel Meile" : "1_tenth_of_a_mile.mp3";
+	dictionary["tenths_of_a_mile_nominativ"] = tts ? "Zehntel Meilen" : "tenths_of_a_mile.mp3";
+	dictionary["tenths_of_a_mile_dativ"] = tts ? "Zehntel Meilen" : "tenths_of_a_mile.mp3";
+	dictionary["around_1_mile_nominativ"] = tts ? "zirka eine Meile" : "around_1_mile.mp3";
+	dictionary["around_1_mile_dativ"] = tts ? "zirka einer Meile" : "around_1_mile.mp3";
+	dictionary["miles_nominativ"] = tts ? "Meilen" : "miles.mp3";
+	dictionary["miles_dativ"] = tts ? "Meilen" : "miles.mp3";
 
-	dictionary["yards_nominativ"] = tts ? "Yards" : "yards_nominativ.mp3";
-	dictionary["yards_dativ"] = tts ? "Yards" : "yards_dativ.mp3";
+	dictionary["yards_nominativ"] = tts ? "Yards" : "yards.mp3";
+	dictionary["yards_dativ"] = tts ? "Yards" : "yards.mp3";
 
 	// TIME SUPPORT
 	dictionary["time"] = tts ? "Zeit" : "time.mp3";
@@ -186,7 +185,7 @@ function isMasculine(streetName) {
 }
 
 function route_new_calc(dist, timeVal) {
-	return dictionary["route_is1"] + " " + distance(dist, "nominativ") + " " + dictionary["route_is2"] + (tts ? ", " : " ") + dictionary["time"] + " " + time(timeVal) + (tts ? ". " : " ");
+	return dictionary["route_is"] + " " + distance(dist, "nominativ") + (tts ? ", " : " ") + dictionary["time"] + " " + time(timeVal) + (tts ? ". " : " ");
 }
 
 function distance(dist, declension) {

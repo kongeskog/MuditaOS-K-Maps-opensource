@@ -1,6 +1,5 @@
 package com.mudita.maptypes
 
-import com.mudita.map.common.R as commonR
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -33,6 +33,8 @@ import com.mudita.kompakt.commonUi.components.KompaktRadioButton
 import com.mudita.map.common.enums.MapType
 import com.mudita.map.common.model.MapTypeItem
 import com.mudita.map.common.model.MapTypesData
+import com.mudita.map.common.ui.window.HideStatusBarEffect
+import com.mudita.map.common.R as commonR
 
 
 @Composable
@@ -42,6 +44,7 @@ fun MapTypesScreen(
     onItemClicked: (MapTypeItem) -> Unit,
     onBackClicked: () -> Unit = {}
 ) {
+    HideStatusBarEffect(enabled = false)
 
     val state by viewModel.state.collectAsState()
 
@@ -52,6 +55,7 @@ fun MapTypesScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .statusBarsPadding()
             .padding(top = 12.dp),
         verticalArrangement = Arrangement.Top,
     ) {
@@ -65,8 +69,9 @@ fun MapTypesScreen(
                 modifier = Modifier
                     .wrapContentSize()
                     .padding(start = 8.dp),
-                commonR.drawable.ic_arrow_left_black
-            ) { onBackClicked() }
+                iconResId = commonR.drawable.ic_arrow_left_black,
+                onClick = onBackClicked
+            )
             Text(
                 modifier = Modifier
                     .wrapContentSize()
@@ -114,6 +119,7 @@ fun MapTypeRadioButton(
             .padding(top = 6.dp)
     ) {
         KompaktRadioButton(
+            size = 24.dp,
             isSwitchedOn = isSwitched,
             onCheckedChange = {
                 onCheckedChanged()

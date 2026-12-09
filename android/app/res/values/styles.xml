@@ -378,6 +378,8 @@
 
         <item name="android:windowSplashScreenBackground">@color/color_white</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_screen</item>
+
+        <item name="android:windowFullscreen">false</item>
     </style>
 
     <style name="CoordinateInputEditText" parent="Widget.AppCompat.EditText">

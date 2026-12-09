@@ -15,14 +15,13 @@ import com.mudita.map.common.download.GetDownloadProgressUseCase
 import com.mudita.map.common.download.GetDownloadingStateUseCase
 import com.mudita.map.common.utils.combine
 import com.mudita.map.common.utils.memory.MemoryManager
+import com.mudita.map.common.utils.network.DownloadsNetworkStatus
 import com.mudita.map.common.utils.network.NetworkManager
 import com.mudita.map.common.utils.network.NetworkStatus
-import com.mudita.map.common.utils.network.NetworkType
 import com.mudita.maps.data.api.Resource
 import com.mudita.maps.data.api.modelOrNull
 import com.mudita.requiredmaps.usecase.GetRequiredMapsUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
-import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +31,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import javax.inject.Inject
 
 @HiltViewModel
 class RequiredMapsViewModel @Inject constructor(
@@ -108,18 +108,18 @@ class RequiredMapsViewModel @Inject constructor(
         }
     }
 
-    private fun hasInternetConnection(): Boolean = when {
-        !networkManager.isNetworkReachable(NetworkType.WI_FI_ONLY) -> {
+    private fun hasInternetConnection(): Boolean = when (networkManager.downloadsNetworkStatus.value) {
+        DownloadsNetworkStatus.WifiRequired -> {
             errorType.value = ErrorType.WifiNetwork
             false
         }
 
-        !networkManager.isNetworkReachable(NetworkType.ALL) -> {
+        DownloadsNetworkStatus.Unavailable -> {
             errorType.value = ErrorType.Network
             false
         }
 
-        else -> true
+        DownloadsNetworkStatus.Available -> true
     }
 
     private fun hasMemorySpace(downloadingMB: Double): Boolean = when {

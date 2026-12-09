@@ -369,6 +369,7 @@ class MissingMapOverlayViewModelTest {
         private val missingRegion = FILE_NAME
 
         private val downloadItem = DownloadItem(
+            id = "lower-silesia_poland",
             name = MAP_NAME,
             description = "",
             fileName = FILE_NAME,

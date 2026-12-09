@@ -1,10 +1,10 @@
 package com.mudita.settings.ui
 
-import com.mudita.map.common.R as commonR
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -17,29 +17,36 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.mudita.kompakt.commonUi.KompaktTypography900
 import com.mudita.kompakt.commonUi.colorWhite
 import com.mudita.kompakt.commonUi.components.appBar.KompaktTopAppBar
+import com.mudita.kompakt.commonUi.components.fakeScroll.KompaktLazyFakeScroll
 import com.mudita.map.common.components.Snackbar
 import com.mudita.map.common.model.SettingItemAction
 import com.mudita.map.common.model.SettingsData
 import com.mudita.map.common.ui.topAppBarHeight
+import com.mudita.map.common.ui.window.HideStatusBarEffect
 import com.mudita.maps.frontitude.R.string
 import com.mudita.settings.ui.utils.OnResumeEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import com.mudita.map.common.R as commonR
 
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
     settingsData: SettingsData,
     isDownloading: Boolean,
+    mapActivitySnackbarHostState: SnackbarHostState? = null,
     onItemClicked: (SettingItemAction.Selectable) -> Unit,
     onItemSwitched: (SettingItemAction.Switchable) -> Unit,
     onItemChecked: (SettingItemAction.Checkable.CheckableItem) -> Unit,
     onBackClicked: () -> Unit = {},
 ) {
+    HideStatusBarEffect(enabled = false)
+
     val state by viewModel.state.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
@@ -54,6 +61,7 @@ fun SettingsScreen(
     }
 
     Scaffold(
+        modifier = Modifier.statusBarsPadding(),
         topBar = {
             KompaktTopAppBar(
                 title = stringResource(string.common_label_settings),
@@ -65,18 +73,18 @@ fun SettingsScreen(
         },
         snackbarHost = {
             SnackbarHost(hostState = snackbarHostState) { snackbarData ->
-                Snackbar(text = snackbarData.visuals.message)
+                Snackbar(snackbarData)
             }
         },
         containerColor = colorWhite,
     ) { paddingValues ->
-        Column(
+        KompaktLazyFakeScroll(
+            listPadding = PaddingValues(end = 16.dp),
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues),
-            verticalArrangement = Arrangement.Top,
         ) {
-            state.settingItems.forEachIndexed { index, item ->
+            itemsIndexed(items = state.settingItems) { index, item ->
                 SettingItemView(
                     settingsData = state.settingsData,
                     settingItem = item,
@@ -97,6 +105,7 @@ fun SettingsScreen(
                             val showStorageChangeConfirmation = viewModel.shouldShowStorageChangeConfirmation(it)
                             viewModel.onItemChecked(it)
                             if (showStorageChangeConfirmation) {
+                                mapActivitySnackbarHostState?.currentSnackbarData?.dismiss()
                                 snackbarHostState.showSnackbar(context.getString(string.common_toast_storagelocationchanged))
                             }
                         }

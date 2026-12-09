@@ -25,7 +25,7 @@ import com.mudita.kompakt.commonUi.colorWhite
 import com.mudita.kompakt.commonUi.components.button.KompaktButtonAttributes
 import com.mudita.kompakt.commonUi.components.button.KompaktPrimaryButton
 import com.mudita.kompakt.commonUi.components.button.KompaktSecondaryButton
-import com.mudita.kompakt.commonUi.components.progress.KompaktAnimatedLoader
+import com.mudita.map.common.ui.KompaktAnimatedLoader
 import com.mudita.map.common.ui.routeCalculationScreenDefaultTopMargin
 import com.mudita.map.common.ui.routeCalculationScreenSmallTopMargin
 import com.mudita.maps.frontitude.R.string

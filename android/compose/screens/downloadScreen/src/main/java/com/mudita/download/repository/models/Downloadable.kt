@@ -6,6 +6,10 @@ sealed interface Downloadable {
     val id: String
 }
 
+internal fun <T : Downloadable> Collection<T>.containsById(item: Downloadable): Boolean = any { it.id == item.id }
+
+internal fun <T : Downloadable> MutableCollection<T>.removeById(item: Downloadable) = removeIf { it.id == item.id }
+
 internal fun Downloadable.getDownloadQueue(): List<DownloadItem> =
     when (this) {
         is DownloadItem -> listOf(this)

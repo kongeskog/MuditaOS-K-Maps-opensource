@@ -8,11 +8,11 @@ import kotlin.time.Duration.Companion.seconds
 
 data class DownloadProgress(
     val fraction: Double,
-    val remainingSeconds: Double = 0.0,
+    val remainingSeconds: Double = -1.0,
 ) {
 
     companion object {
-        val Empty = DownloadProgress(0.0, 0.0)
+        val Empty = DownloadProgress(0.0, -1.0)
 
         fun create(fraction: Double, downloadSpeed: Double): DownloadProgress =
             DownloadProgress(
@@ -36,7 +36,7 @@ fun DownloadProgress.formattedRemainingTime(context: Context): String =
     } else {
         remainingSeconds.seconds.toComponents { hours, minutes, seconds, _ ->
             buildString {
-                if (hours > 1) append(context.getString(R.string.common_status_numberofhours, hours))
+                if (hours > 0) append(context.getString(R.string.common_status_numberofhours, hours))
                 if (isNotBlank()) append(" ")
                 val roundedMinutes = (minutes + if (seconds > 30) 1 else 0).coerceAtLeast(1)
                 append(

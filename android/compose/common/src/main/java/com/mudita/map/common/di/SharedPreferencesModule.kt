@@ -2,8 +2,8 @@ package com.mudita.map.common.di
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.mudita.map.common.sharedPrefs.AppFirstRunPreference
-import com.mudita.map.common.sharedPrefs.AppFirstRunPreferenceImpl
+import com.mudita.map.common.sharedPrefs.OnboardingCompletionPreference
+import com.mudita.map.common.sharedPrefs.OnboardingCompletionPreferenceImpl
 import com.mudita.map.common.sharedPrefs.MapTypePreferenceImpl
 import com.mudita.map.common.sharedPrefs.MapTypesPreference
 import com.mudita.map.common.sharedPrefs.MetricUnitPreference
@@ -43,7 +43,7 @@ object SharedPreferencesModule {
 
     @Provides
     @Singleton
-    fun provideAppFirstRunPreference(sharedPreferences: SharedPreferences): AppFirstRunPreference = AppFirstRunPreferenceImpl(sharedPreferences)
+    fun provideOnboardingCompletionPreference(sharedPreferences: SharedPreferences): OnboardingCompletionPreference = OnboardingCompletionPreferenceImpl(sharedPreferences)
 
     @Provides
     @Singleton

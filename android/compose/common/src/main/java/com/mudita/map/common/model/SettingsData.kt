@@ -11,6 +11,7 @@ data class SettingsData(
     val soundEnabled: Boolean = false,
     val screenAlwaysOn: Boolean = false,
     val wifiOnlyEnabled: Boolean = false,
+    val mapUpdatesBadgeEnabled: Boolean = true,
     val sdCardExists: Boolean = false,
     val storageType: StorageType = StorageType.PHONE,
     val distanceUnits: MetricsConstants = MetricsConstants.KILOMETERS_AND_METERS

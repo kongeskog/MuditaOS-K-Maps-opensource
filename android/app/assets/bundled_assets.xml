@@ -487,6 +487,7 @@
 	<asset source="voice/pl/voice/2000.mp3" destination="voice/pl-tts/2000.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/pl/voice/25.mp3" destination="voice/pl-tts/25.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/pl/voice/250.mp3" destination="voice/pl-tts/250.mp3" mode="copyOnlyIfDoesNotExist" />
+	<asset source="voice/pl/voice/2_f.mp3" destination="voice/pl-tts/2_f.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/pl/voice/2nd.mp3" destination="voice/pl-tts/2nd.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/pl/voice/3.mp3" destination="voice/pl-tts/3.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/pl/voice/30.mp3" destination="voice/pl-tts/30.mp3" mode="copyOnlyIfDoesNotExist" />
@@ -557,8 +558,10 @@
 	<asset source="voice/pl/voice/follow.mp3" destination="voice/pl-tts/follow.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/pl/voice/go_ahead.mp3" destination="voice/pl-tts/go_ahead.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/pl/voice/hours.mp3" destination="voice/pl-tts/hours.mp3" mode="copyOnlyIfDoesNotExist" />
+	<asset source="voice/pl/voice/hours_2-4.mp3" destination="voice/pl-tts/hours_2-4.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/pl/voice/in.mp3" destination="voice/pl-tts/in.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/pl/voice/kilometers.mp3" destination="voice/pl-tts/kilometers.mp3" mode="copyOnlyIfDoesNotExist" />
+	<asset source="voice/pl/voice/kilometers_2-4.mp3" destination="voice/pl-tts/kilometers_2-4.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/pl/voice/left.mp3" destination="voice/pl-tts/left.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/pl/voice/left_bear.mp3" destination="voice/pl-tts/left_bear.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/pl/voice/left_keep.mp3" destination="voice/pl-tts/left_keep.mp3" mode="copyOnlyIfDoesNotExist" />
@@ -570,8 +573,11 @@
 	<asset source="voice/pl/voice/make_uturn.mp3" destination="voice/pl-tts/make_uturn.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/pl/voice/make_uturn_wp.mp3" destination="voice/pl-tts/make_uturn_wp.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/pl/voice/meters.mp3" destination="voice/pl-tts/meters.mp3" mode="copyOnlyIfDoesNotExist" />
+	<asset source="voice/pl/voice/meters_2-4.mp3" destination="voice/pl-tts/meters_2-4.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/pl/voice/miles.mp3" destination="voice/pl-tts/miles.mp3" mode="copyOnlyIfDoesNotExist" />
+	<asset source="voice/pl/voice/miles_2-4.mp3" destination="voice/pl-tts/miles_2-4.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/pl/voice/minutes.mp3" destination="voice/pl-tts/minutes.mp3" mode="copyOnlyIfDoesNotExist" />
+	<asset source="voice/pl/voice/minutes_2-4.mp3" destination="voice/pl-tts/minutes_2-4.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/pl/voice/off_route.mp3" destination="voice/pl-tts/off_route.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/pl/voice/on.mp3" destination="voice/pl-tts/on.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/pl/voice/onto.mp3" destination="voice/pl-tts/onto.mp3" mode="copyOnlyIfDoesNotExist" />
@@ -602,6 +608,7 @@
 	<asset source="voice/pl/voice/toward.mp3" destination="voice/pl-tts/toward.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/pl/voice/traffic_calming.mp3" destination="voice/pl-tts/traffic_calming.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/pl/voice/yards.mp3" destination="voice/pl-tts/yards.mp3" mode="copyOnlyIfDoesNotExist" />
+	<asset source="voice/pl/voice/yards_2-4.mp3" destination="voice/pl-tts/yards_2-4.mp3" mode="copyOnlyIfDoesNotExist" />
 
 	<asset source="voice/de/voice/1.mp3" destination="voice/de-tts/1.mp3" mode="copyOnlyIfDoesNotExist" />
 	<asset source="voice/de/voice/10.mp3" destination="voice/de-tts/10.mp3" mode="copyOnlyIfDoesNotExist" />
@@ -1528,14 +1535,5 @@
 	<asset source="fonts/65_NotoSansNastaliqUrdu-Regular.ttf" destination="fonts/65_NotoSansNastaliqUrdu-Regular.ttf" mode="alwaysOverwriteOrCopy" />
 	<asset source="fonts/DroidSansFallback.ttf" destination="fonts/DroidSansFallback.ttf" mode="alwaysOverwriteOrCopy" />
 
-	<asset source="sounds/camera_click.ogg" destination="sounds/camera_click.ogg" mode="copyOnlyIfDoesNotExist" />
-
 	<asset source="World_basemap_mini.obf" destination="World_basemap_mini.obf" mode="alwaysOverwriteOrCopy" />
-	<asset source="Default_wikivoyage.travel.obf" destination="travel/Default_wikivoyage.travel.obf" mode="copyOnlyIfDoesNotExist" />
-	<asset source="proj.db" destination="proj.db" mode="copyOnlyIfDoesNotExist" />
-	<asset source="weather/cloud_color.txt" destination="weather/cloud_color.txt" mode="copyOnlyIfDoesNotExist" />
-	<asset source="weather/precip_color.txt" destination="weather/precip_color.txt" mode="copyOnlyIfDoesNotExist" />
-	<asset source="weather/pressure_color.txt" destination="weather/pressure_color.txt" mode="copyOnlyIfDoesNotExist" />
-	<asset source="weather/temperature_color.txt" destination="weather/temperature_color.txt" mode="copyOnlyIfDoesNotExist" />
-	<asset source="weather/wind_color.txt" destination="weather/wind_color.txt" mode="copyOnlyIfDoesNotExist" />
 </assets>

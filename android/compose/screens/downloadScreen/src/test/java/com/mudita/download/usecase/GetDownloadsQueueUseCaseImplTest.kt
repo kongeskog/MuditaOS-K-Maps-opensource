@@ -49,12 +49,14 @@ class GetDownloadsQueueUseCaseImplTest {
     fun `Given download queue items successfully fetched from repository, when getDownloadsQueueUseCase is invoked, then should return this list`() = runTest {
         // Given
         val model = DownloadQueueModel(
+            id = "great-poland_poland",
             name = "Wielkopolskie",
             description = "163 MB",
             filename = "Poland_wielkopolskie_europe.zip",
             size = "163 MB",
             targetSize = "273 MB",
             parentName = "Poland",
+            parentId = "poland_europe",
         )
         val downloadQueueSuccess = Result.success(listOf(model))
         coEvery { downloadRepository.getDownloadsQueue() } returns downloadQueueSuccess

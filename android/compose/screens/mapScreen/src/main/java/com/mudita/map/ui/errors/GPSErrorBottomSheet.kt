@@ -4,7 +4,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
-import com.mudita.map.common.components.VerticalConfirmationDialog
+import com.mudita.kompakt.commonUi.components.modal.KompaktModal
+import com.mudita.kompakt.commonUi.components.modal.KompaktModalType
 import com.mudita.maps.frontitude.R
 
 @Composable
@@ -14,14 +15,13 @@ fun GPSErrorBottomSheet(
     description: String = stringResource(R.string.maps_common_error_dialog_body_checkyouhaveaclear),
     onCloseClick: () -> Unit = {},
 ) {
-    VerticalConfirmationDialog(
-        title = stringResource(id = R.string.maps_planningroute_error_dialog_h1_gpsunavalible),
-        description = description,
+    KompaktModal(
+        kompaktModalType = KompaktModalType.SingleAction(
+            title = stringResource(id = R.string.weather_errorhandling_error_toast_nogpssignal),
+            description = description,
+            actionText = stringResource(id = R.string.common_dialog_button_close),
+            onAction = onCloseClick,
+        ),
         modifier = modifier,
-    ) {
-        VerticalConfirmationDialog.SecondaryButton(
-            label = stringResource(id = R.string.common_dialog_button_close),
-            onClick = onCloseClick,
-        )
-    }
+    )
 }

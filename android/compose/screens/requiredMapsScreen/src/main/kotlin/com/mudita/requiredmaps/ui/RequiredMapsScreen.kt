@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.InlineTextContent
@@ -53,6 +54,7 @@ import com.mudita.map.common.components.InfoCard
 import com.mudita.map.common.download.DownloadingState
 import com.mudita.map.common.ui.dividerThicknessMedium
 import com.mudita.map.common.ui.topAppBarHeight
+import com.mudita.map.common.ui.window.HideStatusBarEffect
 import com.mudita.map.common.utils.firstNotNull
 import com.mudita.maps.frontitude.R.string
 import kotlinx.coroutines.flow.filterNotNull
@@ -63,12 +65,14 @@ fun RequiredMapsScreen(
     onBackClicked: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    HideStatusBarEffect(enabled = false)
+
     val viewModel: RequiredMapsViewModel = hiltViewModel()
     val state = viewModel.state.collectAsState().value
     val downloadService = bindDownloadService(viewModel.action.filterNotNull())
     val coroutineScope = rememberCoroutineScope()
 
-    Box(modifier = modifier) {
+    Box(modifier = modifier.statusBarsPadding()) {
         Scaffold(
             topBar = {
                 KompaktTopAppBar(
@@ -153,7 +157,7 @@ fun RequiredMapsScreen(
                                 .tryResumeDownload(downloadItemAction.item)
                         }
                     },
-                    onCancelDownloadClick = {
+                    onCancelClick = {
                         viewModel.cancelDownload(downloadItemAction.item)
                         coroutineScope.launch {
                             downloadService.firstNotNull().cancelDownload(downloadItemAction.item)
@@ -190,13 +194,14 @@ fun RequiredMapsScreen(
                     modifier = Modifier.align(Alignment.BottomCenter),
                     title = stringResource(errorType.titleRes),
                     desc = stringResource(errorType.descriptionRes),
-                    onCancelClick = { viewModel.dismissError() },
+                    onCloseClick = { viewModel.dismissError() },
                 )
         }
     }
 
-    LaunchedEffect(state) {
-        if (state.downloadItems.isNotEmpty() && state.downloadItems.all { it.downloaded }) {
+    val allDownloaded = state.downloadItems.isNotEmpty() && state.downloadItems.all { it.downloaded }
+    LaunchedEffect(allDownloaded) {
+        if (allDownloaded) {
             onBackClicked()
         }
     }

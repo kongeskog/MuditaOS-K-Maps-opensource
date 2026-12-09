@@ -18,6 +18,8 @@ import com.mudita.kompakt.commonUi.components.button.KompaktPrimaryButton
 import com.mudita.kompakt.commonUi.components.button.KompaktSecondaryButton
 import com.mudita.map.common.ui.dividerThicknessMedium
 
+// TODO Not used now. When restored, probably use KompaktModal, but after UI update, as this modal's
+//  UI is outdated now (design system allows only vertical buttons for modals)
 @Composable
 fun ConfirmBottomSheet(
     modifier: Modifier = Modifier,

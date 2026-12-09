@@ -14,9 +14,10 @@ import com.mudita.maps.data.db.entity.DownloadEntity
 import com.mudita.maps.data.db.entity.MyPlacesEntity
 import com.mudita.maps.data.db.entity.SearchHistoryEntity
 import com.mudita.maps.data.db.migration.AutoMigration4to5
+import com.mudita.maps.data.db.migration.MIGRATION_5_TO_6
 
 @Database(
-    version = 5,
+    version = 6,
     entities = [
         SearchHistoryEntity::class,
         MyPlacesEntity::class,
@@ -43,7 +44,7 @@ abstract class MapsDatabaseRoomDatabase : RoomDatabase() {
             DATABASE_NAME
         )
             .addTypeConverter(mapConverter)
-            .fallbackToDestructiveMigration()
+            .addMigrations(MIGRATION_5_TO_6)
             .build()
     }
 }

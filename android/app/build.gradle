@@ -1,6 +1,9 @@
 import com.android.build.gradle.internal.api.BaseVariantOutputImpl
 import com.mikepenz.aboutlibraries.plugin.DuplicateMode
 import com.mikepenz.aboutlibraries.plugin.DuplicateRule
+import com.mudita.sentry.plugins.tasks.SentryReleaseTask
+import com.mudita.sentry.plugins.tasks.model.AppMetadata
+import com.mudita.sentry.plugins.util.SentryUuidGeneratorKt
 import tasks.DeployTask
 import tasks.GenerateChangelogTask
 
@@ -9,13 +12,13 @@ import java.util.regex.Pattern
 apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 apply from: '../compose/common/build-common.gradle'
-apply plugin: 'kotlin-kapt'
+apply plugin: "com.google.devtools.ksp"
 apply plugin: 'com.google.dagger.hilt.android'
 apply plugin: "org.jetbrains.kotlin.plugin.compose"
+apply plugin: 'com.mudita.sentry.plugins.release'
 apply plugin: "com.mikepenz.aboutlibraries.plugin"
 
 apply from: rootProject.file("test-common.gradle")
-apply from: "$rootDir/gradle/sentry-config.gradle"
 
 android {
 	namespace "com.mudita.maps"
@@ -43,11 +46,12 @@ android {
 		minSdkVersion min_sdk
 		targetSdkVersion target_sdk
 		versionCode = (System.getenv("VERSION_CODE")?.toInteger()) ?: 1
-		versionName = "1.2.0"
+		versionName = "1.3.0"
 		dimension "version"
 		applicationId "com.mudita.maps"
 		resValue "string", "app_name", "Maps"
 		buildConfigField "String", "SENTRY_DSN", "\"${sentryDsn}\""
+        buildConfigField "String", "PROGUARD_UUID", "\"${SentryUuidGeneratorKt.generateSentryUuid(project)}\""
 		ndk {
 			abiFilters 'arm64-v8a', 'armeabi-v7a'
 		}
@@ -61,6 +65,7 @@ android {
 	}
 
 	buildFeatures {
+        buildConfig true
 		compose true
 		aidl true
 	}
@@ -69,9 +74,11 @@ android {
 		jvmTarget = "17"
 	}
 
-	kapt {
-		correctErrorTypes = true
-	}
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+        coreLibraryDesugaringEnabled = true
+    }
 
 	bundle {
 		language {
@@ -232,18 +239,24 @@ task copyOsmAndCoreWithJNI() {
 dependencies {
 	implementation fileTree(include:  ['OsmAndCore_android-4.3.aar'], dir: 'libs')
 
+    implementation(libs.kompaktSdk)
+
 	implementation project(":MapApi")
+	implementation project(":data")
 	implementation project(":common")
 	new File(rootProject.projectDir.absolutePath, "compose/screens")
 			.listFiles()
 	        .each  { moduleFile -> implementation project(":${moduleFile.name}")}
 
     implementation(libs.about.libraries)
+    implementation(libs.sentry.sdk)
 
 	implementation(libs.splashcreen)
     implementation(libs.hiltAndroid)
 	implementation(libs.hiltNavigation)
-	kapt(libs.hiltCompiler)
+	implementation libs.lifecycle.process
+	ksp(libs.hiltCompiler)
+    coreLibraryDesugaring(libs.desugarJdkLibs)
 }
 
 tasks.register("uploadApkToNexus", DeployTask) {
@@ -297,5 +310,33 @@ def getLocalProperty(String key, String defaultValue = "") {
 		return project.hasProperty(key) ? project.property(key) : defaultValue
 	}
 	return properties.getProperty(key, project.hasProperty(key) ? project.property(key) : defaultValue)
+}
+
+tasks.named("createReleaseAndUploadMapping", SentryReleaseTask) {
+    def variantOutput = project.android.applicationVariants
+            .find { variant ->
+                gradle.startParameter.taskNames.any { taskName ->
+                    taskName.toLowerCase().contains(variant.name.toLowerCase())
+                }
+            }
+    if (variantOutput == null) {
+        throw new IllegalStateException("No matching variant found for the task name.")
+    }
+
+    def buildVariant
+    if (variantOutput.buildType.name.equalsIgnoreCase("release") || variantOutput.buildType.name.equalsIgnoreCase("qa")) {
+        buildVariant = variantOutput.buildType.name
+    } else {
+        throw new IllegalStateException(
+                "Invalid build variant: ${variantOutput.buildType.name}. " +
+                        "Supported variants are: \"release\", \"qa\"")
+    }
+
+    appMetadata = new AppMetadata(
+            variantOutput.applicationId,
+            variantOutput.versionName,
+            variantOutput.versionCode.toString(),
+            buildVariant,
+    )
 }
 

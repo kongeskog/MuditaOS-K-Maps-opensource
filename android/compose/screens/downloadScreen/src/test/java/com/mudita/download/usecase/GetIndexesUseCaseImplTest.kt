@@ -5,13 +5,11 @@ import com.mudita.download.domain.GetIndexesUseCase
 import com.mudita.download.repository.DownloadRepository
 import com.mudita.download.repository.models.DownloadItem
 import com.mudita.download.repository.models.ResourceGroup
-import com.mudita.map.common.region.GetRegionsIndexedEvents
 import com.mudita.maps.data.api.Resource
-import io.mockk.coEvery
-import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit5.MockKExtension
+import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
@@ -34,9 +32,6 @@ class GetIndexesUseCaseImplTest {
     @MockK
     private lateinit var downloadRepository: DownloadRepository
 
-    @MockK
-    private lateinit var getRegionsIndexedEvents: GetRegionsIndexedEvents
-
     private val testCoroutineScheduler = TestCoroutineScheduler()
 
     private lateinit var getIndexesUseCase: GetIndexesUseCase
@@ -46,7 +41,6 @@ class GetIndexesUseCaseImplTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testCoroutineScheduler))
         getIndexesUseCase = GetIndexesUseCaseImpl(
             downloadRepository = downloadRepository,
-            getRegionsIndexedEvents = getRegionsIndexedEvents,
         )
     }
 
@@ -60,7 +54,6 @@ class GetIndexesUseCaseImplTest {
         // Given
         val successResult = Resource.Success(poland)
         every { downloadRepository.getIndexesList() } returns flowOf(successResult)
-        every { getRegionsIndexedEvents() } returns flowOf(Unit)
 
         // When
         getIndexesUseCase().test {
@@ -68,15 +61,14 @@ class GetIndexesUseCaseImplTest {
             assertEquals(successResult, awaitItem())
             awaitComplete()
         }
-        coVerify(exactly = 1) { downloadRepository.getIndexesList() }
+        verify(exactly = 1) { downloadRepository.getIndexesList() }
     }
 
     @Test
     fun `Given indexes list fetch from repository failed, when getIndexesUseCase is invoked, then should return failed result`() = runTest {
         // Given
         val errorResult = Resource.Error<ResourceGroup>(UnknownHostException())
-        coEvery { downloadRepository.getIndexesList() } returns flowOf(errorResult)
-        every { getRegionsIndexedEvents() } returns flowOf(Unit)
+        every { downloadRepository.getIndexesList() } returns flowOf(errorResult)
 
         // When
         getIndexesUseCase().test {
@@ -84,11 +76,12 @@ class GetIndexesUseCaseImplTest {
             assertEquals(errorResult, awaitItem())
             awaitComplete()
         }
-        coVerify(exactly = 1) { downloadRepository.getIndexesList() }
+        verify(exactly = 1) { downloadRepository.getIndexesList() }
     }
 
     companion object {
         private val masovian = DownloadItem(
+            id = "masovia_poland",
             name = "Mazowieckie",
             description = "297 MB",
             fileName = "Poland_mazowieckie_europe.zip",
@@ -98,6 +91,7 @@ class GetIndexesUseCaseImplTest {
         )
 
         private val greaterPoland = DownloadItem(
+            id = "great-poland_poland",
             name = "Wielkopolskie",
             description = "163 MB",
             fileName = "Poland_wielkopolskie_europe.zip",
@@ -107,6 +101,7 @@ class GetIndexesUseCaseImplTest {
         )
 
         private val poland = ResourceGroup(
+            id = "europe_poland",
             name = "Poland",
             parents = listOf("europe"),
             individualDownloadItems = mutableListOf(

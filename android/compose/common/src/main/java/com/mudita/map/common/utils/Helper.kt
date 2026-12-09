@@ -269,18 +269,20 @@ fun getTypeName(amenity: Amenity): String {
     if (pt != null) {
         typeStr = pt.translation
     } else if (typeStr != null) {
-        typeStr =
-            Algorithms.capitalizeFirstLetterAndLowercase(typeStr.replace('_', ' '))
+        val translated = MapPoiTypes.getDefaultNoInit().getPoiTranslator()?.getTranslation(typeStr)
+        typeStr = translated ?: Algorithms.capitalizeFirstLetterAndLowercase(typeStr.replace('_', ' '))
     }
     return typeStr
 }
 
 fun getTypeName(type: String, subType: String?): String? {
-    val pc = MapPoiTypes.getDefaultNoInit().getPoiCategoryByName(type)
+    val poiTypes = MapPoiTypes.getDefaultNoInit()
+    val pc = poiTypes.getPoiCategoryByName(type)
     val pt = pc.getPoiTypeByKeyName(subType)
     return when {
         pt != null -> pt.translation
-        subType != null -> Algorithms.capitalizeFirstLetterAndLowercase(subType.replace('_', ' '))
+        subType != null -> poiTypes.getPoiTranslator()?.getTranslation(subType)
+            ?: Algorithms.capitalizeFirstLetterAndLowercase(subType.replace('_', ' '))
         else -> null
     }
 }

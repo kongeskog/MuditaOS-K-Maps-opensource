@@ -48,12 +48,14 @@ class AddDownloadToDbUseCaseImplTest {
     fun `Given DownloadQueueModel, when addDownloadToDbUseCase is invoked, then should call addToDownloadsDb from repository`() = runTest {
         // Given
         val model = DownloadQueueModel(
+            id = "great-poland_poland",
             name = "Wielkopolskie",
             description = "163 MB",
             filename = "Poland_wielkopolskie_europe.zip",
             size = "163 MB",
             targetSize = "273 MB",
             parentName = "Poland",
+            parentId = "poland_europe",
         )
 
         // When

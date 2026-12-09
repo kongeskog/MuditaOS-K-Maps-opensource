@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,6 +23,7 @@ import com.mudita.kompakt.commonUi.colorBlack
 import com.mudita.map.common.components.ConfirmBottomSheet
 import com.mudita.map.common.model.MyPlaceItem
 import com.mudita.map.common.model.SearchItemType
+import com.mudita.map.common.ui.window.HideStatusBarEffect
 import com.mudita.myplaces.ui.MyPlacesViewModel
 import com.mudita.myplaces.ui.add.views.CoordinatesView
 import com.mudita.myplaces.ui.add.views.EditPlaceInput
@@ -36,6 +38,8 @@ fun AddMyPlaceScreen(
     hideKeyboard: () -> Unit,
     onAddClicked: (MyPlaceItem?) -> Unit = {},
 ) {
+    HideStatusBarEffect(enabled = false)
+
     val state by viewModel.state.collectAsState()
     var name by remember { mutableStateOf(myPlaceItem?.title.orEmpty()) }
     var address by remember { mutableStateOf(myPlaceItem?.address.orEmpty()) }
@@ -47,6 +51,7 @@ fun AddMyPlaceScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .statusBarsPadding()
             .padding(vertical = 8.dp),
         verticalArrangement = Arrangement.Top,
     ) {

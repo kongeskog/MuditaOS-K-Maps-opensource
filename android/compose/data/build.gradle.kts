@@ -1,17 +1,18 @@
 plugins {
     id("com.android.library")
     id("com.google.dagger.hilt.android")
+    id("com.google.devtools.ksp")
     kotlin("android")
-    kotlin("kapt")
+    alias(libs.plugins.room)
 }
 
 android {
     namespace = "com.mudita.maps.data"
-    compileSdk = 34
+    compileSdk = libs.versions.androidCompileSdk.get().toInt()
 
     defaultConfig {
-        minSdk = 31
-        targetSdk = 33
+        minSdk = libs.versions.androidMinSdk.get().toInt()
+        targetSdk = libs.versions.androidTargetSdk.get().toInt()
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -24,7 +25,7 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
+            isMinifyEnabled = false
         }
     }
     compileOptions {
@@ -35,8 +36,8 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-    kapt {
-        correctErrorTypes = true
+    room {
+        schemaDirectory("$projectDir/schemas")
     }
 }
 
@@ -49,6 +50,6 @@ dependencies {
     implementation(libs.retrofitGsonConverter)
     implementation(libs.okhttp)
 
-    kapt(libs.roomCompiler)
-    kapt(libs.hiltCompiler)
+    ksp(libs.roomCompiler)
+    ksp(libs.hiltCompiler)
 }

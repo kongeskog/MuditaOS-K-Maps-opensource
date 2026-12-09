@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -21,6 +22,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.mudita.kompakt.commonUi.colorWhite
+import com.mudita.map.common.locationflow.LocationFlowHost
+import com.mudita.map.common.locationflow.LocationSharingStepState
+import com.mudita.map.common.locationflow.rememberLocationFlowCoordinator
 import com.mudita.map.common.model.MyPlaceItem
 import com.mudita.map.common.model.SearchItem
 import com.mudita.map.common.model.navigation.NavigationItem
@@ -28,6 +32,7 @@ import com.mudita.map.common.model.navigation.NavigationPoint
 import com.mudita.map.common.model.navigation.NavigationPointType
 import com.mudita.map.common.model.navigation.updateIfUsesCurrentLocation
 import com.mudita.map.common.ui.dividerThicknessMedium
+import com.mudita.map.common.ui.window.HideStatusBarEffect
 import com.mudita.map.common.utils.conditional
 import com.mudita.map.common.utils.formattedCoordinates
 import com.mudita.map.missingregionoverlay.ui.MissingRegionOverlayScreen
@@ -40,9 +45,8 @@ import com.mudita.map.ui.buttons.CenterNavigationMapButton
 import com.mudita.map.ui.buttons.MapButtons
 import com.mudita.map.ui.buttons.PickLocationMapButtons
 import com.mudita.map.ui.commandView.CommandNavigationView
-import com.mudita.map.ui.dialogs.LocationSharingDialog
+import com.mudita.map.ui.dialogs.NavigationUnavailableDialog
 import com.mudita.map.ui.errors.GPSErrorBottomSheet
-import com.mudita.map.ui.intro.MapsWelcomeScreen
 import com.mudita.map.ui.pointReached.DestinationReachedScreen
 import com.mudita.map.ui.pointReached.PointReachedBottomSheet
 import com.mudita.map.ui.pointReached.PointReachedTopSheet
@@ -60,10 +64,8 @@ import com.mudita.map.ui.routePlanning.NavigationPointSelectionBottomSheet
 import com.mudita.map.ui.routePlanning.NavigationPointSelectionType
 import com.mudita.map.ui.routePlanning.RoutePlanningBottomSheetType
 import com.mudita.map.ui.routePlanning.SelectLocation
-import com.mudita.map.window.HideStatusBarEffect
 import com.mudita.maps.frontitude.R
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 import net.osmand.data.LatLon
 
@@ -76,12 +78,12 @@ fun MapScreen(
     myLocation: () -> LatLon?,
     onMenuClicked: () -> Unit = {},
     onSearchClicked: () -> Unit = {},
-    onMyLocationClicked: () -> Unit = {},
+    onMyLocation: () -> Unit = {},
     onCenterNavigationClick: () -> Unit = {},
     onZoomInClicked: () -> Unit = {},
     onZoomOutClicked: () -> Unit = {},
     onNavigationPointSelected: (NavigationPointSelectionType, NavigationItem) -> Unit = { _, _ -> },
-    onNavigateClicked: (NavigationItem) -> Unit = {},
+    onNavigate: (NavigationItem) -> Unit = {},
     onNavigationItemChanged: (NavigationItem) -> Unit = {},
     onNavigationModeChanged: (NavigationModeItem) -> Unit = {},
     onSoundClicked: (Boolean) -> Unit = {},
@@ -93,9 +95,8 @@ fun MapScreen(
     fitMapToNavigationItem: (navigationItem: NavigationItem, topBarHeight: Int, bottomBarHeight: Int) -> Unit = { _, _, _ -> },
     applySearchItemToMap: suspend (SearchItem?) -> Unit = {},
     onMissingMapsClick: (List<String>) -> Unit,
-    onIntroContinueClick: () -> Unit,
     onOpenLocationSettingsClick: () -> Unit,
-    hasLocationPermission: () -> Boolean,
+    onOpenManageMapsClick: () -> Unit,
 ) {
     val uiState by mapViewModel.uiState.collectAsState()
     val routeState by mapViewModel.routeState.collectAsState()
@@ -107,6 +108,24 @@ fun MapScreen(
     val screenState: ScreenState = uiState.screenState
     val navigationDisplayMode: NavigationDisplayMode = uiState.navigationDisplayMode
 
+    val locationFlowCoordinator = rememberLocationFlowCoordinator(
+        locationServicesProvider = mapViewModel.locationServicesProvider,
+        locationSharingStepState = LocationSharingStepState.Show(
+            onOpenSettings = onOpenLocationSettingsClick,
+            onManageMaps = onOpenManageMapsClick,
+        ),
+        skipAGpsStepIfLocationAvailable = true,
+        onComplete = { mapViewModel.onLocationFlowCompleted() },
+    )
+
+    fun startLocationFlowIfNeededElse(onElse: () -> Unit) {
+        if (locationFlowCoordinator.isLocationReady()) {
+            onElse()
+        } else {
+            mapViewModel.startLocationFlow()
+        }
+    }
+
     HideStatusBarEffect(enabled = screenState.requiresHiddenStatusBar())
 
     LaunchedEffect(true) {
@@ -114,8 +133,6 @@ fun MapScreen(
         mapViewModel.onBackstackNavigationItemsChanged(navigationItem, searchItem)
         mapViewModel.setNavigationMode()
     }
-
-    LaunchedEffect(Unit) { mapViewModel.detectMissingRegions().collect() }
 
     LaunchedEffect(key1 = routeNavigationItem) {
         withContext(Dispatchers.IO) {
@@ -138,10 +155,8 @@ fun MapScreen(
         if (screenState is ScreenState.PlanningRoute) {
             fitMapToNavigationItem(screenState.navigationItem, topBarHeight, bottomBarHeight)
             if (mapViewModel.shouldShowInitialNoLocationError(screenState.navigationItem)) {
-                if (hasLocationPermission()) {
+                startLocationFlowIfNeededElse {
                     mapViewModel.updatePlanRouteStateOnCurrentLocation(null)
-                } else {
-                    mapViewModel.showLocationSharingDialog()
                 }
             }
         }
@@ -157,14 +172,17 @@ fun MapScreen(
 
     LaunchedEffect(Unit) { mapViewModel.observeAndSaveMapLocation() }
 
+    LaunchedEffect(Unit) {
+        mapViewModel.action.collect { action ->
+            if (action == MapAction.StartLocationFlow) {
+                locationFlowCoordinator.start()
+            }
+        }
+    }
+
+
     Box(modifier = Modifier.fillMaxSize()) {
         when {
-            screenState is ScreenState.WelcomeToMaps -> {
-                MapsWelcomeScreen(
-                    onContinueClick = onIntroContinueClick,
-                )
-            }
-
             screenState is ScreenState.NavigationInProgress && navigationDisplayMode is NavigationDisplayMode.Commands -> {
                 CommandNavigationView(
                     navigationSteps = routeState.navigationSteps,
@@ -198,7 +216,7 @@ fun MapScreen(
                     nextSteps = nextSteps,
                     onMenuClick = onMenuClicked,
                     onSearchClick = onSearchClicked,
-                    onMyLocationClick = onMyLocationClicked,
+                    onMyLocationClick = { startLocationFlowIfNeededElse(onMyLocation) },
                     onZoomInClick = onZoomInClicked,
                     onZoomOutClick = onZoomOutClicked,
                     onCenterNavigationClick = onCenterNavigationClick,
@@ -224,8 +242,6 @@ fun MapScreen(
                     setTopBarHeight = setTopBarHeight,
                     bottomBarHeight = bottomBarHeight,
                     onMissingMapsClick = onMissingMapsClick,
-                    onCloseLocationSharingDialog = { mapViewModel.closeLocationSharingDialog() },
-                    onOpenLocationSettingsClick = onOpenLocationSettingsClick,
                 )
 
                 BackHandler(screenState is ScreenState.PlanningRoute) { mapViewModel.resetState() }
@@ -247,18 +263,30 @@ fun MapScreen(
             routeState = routeState,
             myLocation = myLocation,
             onNavigationPointSelect = onNavigationPointSelected,
-            onNavigateClick = onNavigateClicked,
+            onNavigateClick = { item -> startLocationFlowIfNeededElse { onNavigate(item) } },
             onNavigationModeChange = onNavigationModeChanged,
             onSoundClick = onSoundClicked,
             onSaveMyPlace = onMyPlaceSaved,
             onCloseClick = onCloseClicked,
-            onCloseLocationSharingDialog = { mapViewModel.closeLocationSharingDialog() },
-            onOpenLocationSettingsClick = onOpenLocationSettingsClick,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .onGloballyPositioned { layoutCoordinates ->
                     setBottomBarHeight(layoutCoordinates.size.height)
                 },
+        )
+
+        when ((screenState as? ScreenState.PlanningRoute)?.dialogType) {
+            PlanningRouteDialogType.NavigationUnavailable -> NavigationUnavailableDialog(
+                onDismiss = { mapViewModel.dismissNavigationUnavailableDialog() },
+            )
+
+            PlanningRouteDialogType.None,
+            null -> Unit
+        }
+
+        LocationFlowHost(
+            coordinator = locationFlowCoordinator,
+            modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
 }
@@ -286,8 +314,6 @@ private fun MapScreenOverlay(
     setTopBarHeight: (Int) -> Unit,
     bottomBarHeight: Int,
     onMissingMapsClick: (List<String>) -> Unit,
-    onCloseLocationSharingDialog: () -> Unit,
-    onOpenLocationSettingsClick: () -> Unit,
 ) {
     if (uiState.showMapButtons) {
         val density = LocalDensity.current.density
@@ -298,6 +324,7 @@ private fun MapScreenOverlay(
             onZoomInClick = onZoomInClick,
             onZoomOutClick = onZoomOutClick,
             isNotInNavigationMode = uiState.isNavigating.not(),
+            showMenuBadge = uiState.showMenuBadge,
             modifier = Modifier.padding(bottom = (bottomBarHeight / density).dp),
         )
     } else if (uiState.showCenterNavigationButton) {
@@ -308,135 +335,133 @@ private fun MapScreenOverlay(
         )
     }
 
-    when (val screenState = uiState.screenState) {
-        is ScreenState.PlanningRoute -> {
-            Column {
-                NavigationDestination(
-                    navigationDirection = createNavigationDirection(
-                        screenState.navigationItem,
-                        screenState.bottomSheetType == RoutePlanningBottomSheetType.GPSError
-                                || screenState.routeCalculationState != RouteCalculationState.NotStarted,
-                    ),
-                    onItemClick = {
-                        if (it !is NavigationPointItem.Start) {
-                            onNavigationPointSelect(it)
-                            onShowPointSelectionBottomSheet()
-                        }
-                    },
-                    onItemActionClick = { navigationPointItem ->
-                        onNavigationPointActionClick(navigationPointItem)
-                        if (navigationPointItem is NavigationPointItem.Destination) {
-                            onShowPointSelectionBottomSheet()
-                        }
-                    },
-                    onCancelClick = onResetClick,
-                    isCalculatingRoute = screenState.routeCalculationState !is RouteCalculationState.NotStarted,
-                    modifier = Modifier.onGloballyPositioned { layoutCoordinates ->
-                        setTopBarHeight(layoutCoordinates.size.height)
-                    }
-                )
-                
-                if (screenState.missingMapsState is MissingMapsState.MissingMapsFound) {
-                    MissingMapsScreen(
-                        onMissingMapsClick = {
-                            onMissingMapsClick(screenState.missingMapsState.missingMaps)
+    Box(Modifier.fillMaxSize().statusBarsPadding()) {
+        when (val screenState = uiState.screenState) {
+            is ScreenState.PlanningRoute -> {
+                Column {
+                    NavigationDestination(
+                        navigationDirection = createNavigationDirection(
+                            screenState.navigationItem,
+                            screenState.bottomSheetType == RoutePlanningBottomSheetType.GPSError
+                                    || screenState.routeCalculationState != RouteCalculationState.NotStarted,
+                        ),
+                        onItemClick = {
+                            if (it !is NavigationPointItem.Start) {
+                                onNavigationPointSelect(it)
+                                onShowPointSelectionBottomSheet()
+                            }
                         },
+                        onItemActionClick = { navigationPointItem ->
+                            onNavigationPointActionClick(navigationPointItem)
+                            if (navigationPointItem is NavigationPointItem.Destination) {
+                                onShowPointSelectionBottomSheet()
+                            }
+                        },
+                        onCancelClick = onResetClick,
+                        isCalculatingRoute = screenState.routeCalculationState !is RouteCalculationState.NotStarted,
+                        modifier = Modifier.onGloballyPositioned { layoutCoordinates ->
+                            setTopBarHeight(layoutCoordinates.size.height)
+                        }
                     )
-                } else {
-                    when (val calculationState = screenState.routeCalculationState) {
-                        is RouteCalculationState.InProgress -> {
-                            RouteCalculationScreen(
-                                onCancelClick = onCancelRouteCalculationClick,
-                                onContinueClick = onContinueRouteCalculationClick,
-                                stage = calculationState.stage,
-                                hasIntermediatePoints = screenState.navigationItem.intermediatePoints.isNotEmpty(),
-                            )
-                            BackHandler { onCancelRouteCalculationClick() }
-                        }
-                        
-                        is RouteCalculationState.Error -> {
-                            RouteCalculationErrorScreen(
-                                error = calculationState.error,
-                                navigationItem = screenState.navigationItem,
-                                navigationMode = screenState.selectedNavigationMode,
-                                onDismissErrorClick = onDismissCalculationErrorClick,
-                            )
-                            BackHandler { onDismissCalculationErrorClick() }
-                        }
 
-                        else -> Unit
+                    if (screenState.missingMapsState is MissingMapsState.MissingMapsFound) {
+                        MissingMapsScreen(
+                            onMissingMapsClick = {
+                                onMissingMapsClick(screenState.missingMapsState.missingMaps)
+                            },
+                        )
+                    } else {
+                        when (val calculationState = screenState.routeCalculationState) {
+                            is RouteCalculationState.InProgress -> {
+                                RouteCalculationScreen(
+                                    onCancelClick = onCancelRouteCalculationClick,
+                                    onContinueClick = onContinueRouteCalculationClick,
+                                    stage = calculationState.stage,
+                                    hasIntermediatePoints = screenState.navigationItem.intermediatePoints.isNotEmpty(),
+                                )
+                                BackHandler { onCancelRouteCalculationClick() }
+                            }
+
+                            is RouteCalculationState.Error -> {
+                                RouteCalculationErrorScreen(
+                                    error = calculationState.error,
+                                    navigationItem = screenState.navigationItem,
+                                    navigationMode = screenState.selectedNavigationMode,
+                                    onDismissErrorClick = onDismissCalculationErrorClick,
+                                )
+                                BackHandler { onDismissCalculationErrorClick() }
+                            }
+
+                            else -> Unit
+                        }
                     }
                 }
             }
-        }
 
-        is ScreenState.NavigationInProgress -> {
-            RouteDirectionsTopSheet(
-                nextSteps = nextSteps,
-                onEndRouteClick = onEndRouteClick,
-            )
-        }
-
-        is ScreenState.DestinationReached -> {
-            PointReachedTopSheet(
-                icon = painterResource(com.mudita.map.common.R.drawable.icon_arrived),
-                title = stringResource(R.string.maps_label_youhavearrived),
-                address = screenState.address,
-            )
-        }
-
-        is ScreenState.StopPoint -> {
-            PointReachedTopSheet(
-                icon = painterResource(com.mudita.map.common.R.drawable.icon_stop_point),
-                title = stringResource(R.string.maps_label_stoppoint),
-                address = screenState.address,
-                iconPadding = PaddingValues(6.dp),
-                onEndRouteClick = onEndRouteClick,
-            )
-        }
-
-        is ScreenState.SelectLocation -> {
-            Column {
-                PickLocationMapButtons(
-                    onBackClick = { setNavigationItem(screenState.navigationItem.copy(currentlySelectedPoint = null)) },
-                    onMyLocationClick = onMyLocationClick,
-                    onZoomInClick = onZoomInClick,
-                    onZoomOutClick = onZoomOutClick,
-                    modifier = Modifier.weight(1f),
+            is ScreenState.NavigationInProgress -> {
+                RouteDirectionsTopSheet(
+                    nextSteps = nextSteps,
+                    onEndRouteClick = onEndRouteClick,
                 )
-
-                SelectLocation()
-
-                BackHandler { setNavigationItem(screenState.navigationItem) }
             }
-        }
 
-        is ScreenState.Idle -> {
-            when (screenState.dialogType) {
-                ScreenState.Idle.DialogType.GPSError -> {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        GPSErrorBottomSheet(
-                            onCloseClick = onResetClick,
-                            modifier = Modifier.align(Alignment.BottomCenter),
-                        )
-                    }
-                }
-
-                ScreenState.Idle.DialogType.LocationSharing -> {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        LocationSharingDialog(
-                            onOpenSettingsClick = onOpenLocationSettingsClick,
-                            onBrowseMapsClick = onCloseLocationSharingDialog,
-                            modifier = Modifier.align(Alignment.BottomCenter),
-                        )
-                    }
-                }
-
-                ScreenState.Idle.DialogType.None -> Unit
+            is ScreenState.DestinationReached -> {
+                PointReachedTopSheet(
+                    icon = painterResource(com.mudita.map.common.R.drawable.icon_arrived),
+                    title = stringResource(R.string.maps_label_youhavearrived),
+                    address = screenState.address,
+                )
             }
-        }
 
-        else -> Unit
+            is ScreenState.StopPoint -> {
+                PointReachedTopSheet(
+                    icon = painterResource(com.mudita.map.common.R.drawable.icon_stop_point),
+                    title = stringResource(R.string.maps_label_stoppoint),
+                    address = screenState.address,
+                    iconPadding = PaddingValues(6.dp),
+                    onEndRouteClick = onEndRouteClick,
+                )
+            }
+
+            is ScreenState.SelectLocation -> {
+                Column {
+                    PickLocationMapButtons(
+                        onBackClick = {
+                            setNavigationItem(
+                                screenState.navigationItem.copy(
+                                    currentlySelectedPoint = null
+                                )
+                            )
+                        },
+                        onMyLocationClick = onMyLocationClick,
+                        onZoomInClick = onZoomInClick,
+                        onZoomOutClick = onZoomOutClick,
+                        modifier = Modifier.weight(1f),
+                    )
+
+                    SelectLocation()
+
+                    BackHandler { setNavigationItem(screenState.navigationItem) }
+                }
+            }
+
+            is ScreenState.Idle -> {
+                when (screenState.dialogType) {
+                    ScreenState.Idle.DialogType.GPSError -> {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            GPSErrorBottomSheet(
+                                onCloseClick = onResetClick,
+                                modifier = Modifier.align(Alignment.BottomCenter),
+                            )
+                        }
+                    }
+
+                    ScreenState.Idle.DialogType.None -> Unit
+                }
+            }
+
+            else -> Unit
+        }
     }
 }
 
@@ -452,8 +477,6 @@ private fun MapScreenBottomSheet(
     onSoundClick: (Boolean) -> Unit,
     onSaveMyPlace: (MyPlaceItem) -> Unit,
     onCloseClick: () -> Unit,
-    onCloseLocationSharingDialog: () -> Unit,
-    onOpenLocationSettingsClick: () -> Unit,
     modifier: Modifier,
 ) {
     when (val screenState = uiState.screenState) {
@@ -487,6 +510,7 @@ private fun MapScreenBottomSheet(
                     )
                     mapViewModel.setNavigationItem(navigationItem)
                 },
+                onCloseClick = { mapViewModel.clearSearchItem() }
             )
         }
 
@@ -551,14 +575,6 @@ private fun MapScreenBottomSheet(
                         modifier = modifier
                     )
                 }
-
-                RoutePlanningBottomSheetType.LocationSharing -> {
-                    LocationSharingDialog(
-                        onOpenSettingsClick = onOpenLocationSettingsClick,
-                        onBrowseMapsClick = onCloseLocationSharingDialog,
-                        modifier = modifier,
-                    )
-                }
             }
         }
 
@@ -615,9 +631,8 @@ private fun MapScreenBottomSheet(
         }
 
         is ScreenState.MissingRegionOverlay -> {
-            val missingRegion = (uiState.screenState as ScreenState.MissingRegionOverlay).missingRegion
             MissingRegionOverlayScreen(
-                missingRegion = missingRegion,
+                missingRegion = screenState.missingRegion,
                 onDismissRequest = { mapViewModel.dismissMissingRegion() },
                 modifier = modifier,
             )

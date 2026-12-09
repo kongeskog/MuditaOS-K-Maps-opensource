@@ -4,24 +4,24 @@ plugins {
     id("com.google.dagger.hilt.android")
     id("kotlin-parcelize")
     id("org.jetbrains.kotlin.plugin.compose")
-    kotlin("kapt")
+    id("com.google.devtools.ksp")
 }
 
 apply(from = rootProject.file("test-common.gradle"))
 
 android {
     namespace = "com.mudita.search"
-    compileSdk = 34
+    compileSdk = libs.versions.androidCompileSdk.get().toInt()
 
     defaultConfig {
-        minSdk = 31
+        minSdk = libs.versions.androidMinSdk.get().toInt()
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = true
+            isMinifyEnabled = false
         }
         debug {
             isMinifyEnabled = false
@@ -37,9 +37,6 @@ android {
     buildFeatures {
         compose = true
     }
-    kapt {
-        correctErrorTypes = true
-    }
     repositories {
         flatDir {
             dirs("libs")
@@ -54,7 +51,7 @@ dependencies {
     implementation(project(":common"))
     implementation(project(":MapApi"))
     implementation(libs.hiltAndroid)
-    kapt(libs.hiltCompiler)
+    ksp(libs.hiltCompiler)
 
     testImplementation(libs.mockitoInline)
     testImplementation(libs.mockitoKotlin)

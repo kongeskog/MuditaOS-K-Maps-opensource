@@ -34,11 +34,13 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.ConcurrentModificationException;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -66,8 +68,8 @@ public class MapMarkersHelper {
 
 	private final ExecutorService executorService = Executors.newSingleThreadExecutor();
 
-	private List<MapMarker> mapMarkers = new ArrayList<>();
-	private List<MapMarker> mapMarkersHistory = new ArrayList<>();
+    private CopyOnWriteArrayList<MapMarker> mapMarkers = new CopyOnWriteArrayList<>();
+    private CopyOnWriteArrayList<MapMarker> mapMarkersHistory = new CopyOnWriteArrayList<>();
 	private List<MapMarkersGroup> mapMarkersGroups = new ArrayList<>();
 
 	private final List<MapMarkerChangedListener> listeners = new ArrayList<>();
@@ -137,7 +139,7 @@ public class MapMarkersHelper {
 
 	public void syncAllGroups() {
 		Pair<Map<String, MapMarkersGroup>, Map<String, MapMarker>> pair = dataHelper.loadGroupsAndOrder();
-		mapMarkers = new ArrayList<>(pair.second.values());
+		mapMarkers = new CopyOnWriteArrayList<>(pair.second.values());
 		mapMarkersGroups = new ArrayList<>(pair.first.values());
 
 		boolean hasFavoriteGroup = false;
@@ -248,8 +250,8 @@ public class MapMarkersHelper {
 	}
 
 	private void sortMarkers(List<MapMarker> markers, boolean visited, @MapMarkersSortByDef int sortByMode) {
-		sortMarkers(markers, visited, sortByMode, null);
-	}
+        sortMarkers(markers, visited, sortByMode, null);
+    }
 
 	private void sortMarkers(List<MapMarker> markers,
 	                         boolean visited,
@@ -437,7 +439,7 @@ public class MapMarkersHelper {
 			mapMarkersGroup.getMarkers().add(marker);
 			updateGroup(mapMarkersGroup);
 			if (mapMarkersGroup.getName() == null) {
-				sortMarkers(mapMarkersGroup.getMarkers(), false, BY_DATE_ADDED_DESC);
+                sortMarkers(mapMarkersGroup.getMarkers(), false, BY_DATE_ADDED_DESC);
 			}
 		} else {
 			mapMarkersGroup = new MapMarkersGroup();
@@ -747,7 +749,7 @@ public class MapMarkersHelper {
 			marker.history = true;
 		}
 		addToMapMarkersHistoryList(mapMarkers);
-		mapMarkers = new ArrayList<>();
+		mapMarkers = new CopyOnWriteArrayList<>();
 		sortMarkers(mapMarkersHistory, true, BY_DATE_ADDED_DESC);
 		updateGroups();
 		syncPassedPoints();
@@ -938,41 +940,37 @@ public class MapMarkersHelper {
 	}
 
 	private void addToMapMarkersList(int position, MapMarker marker) {
-		List<MapMarker> copy = new ArrayList<>(mapMarkers);
-		copy.add(position, marker);
-		mapMarkers = copy;
+		mapMarkers.add(position, marker);
 	}
 
 	private void addToMapMarkersList(int position, List<MapMarker> markers) {
-		List<MapMarker> copy = new ArrayList<>(mapMarkers);
-		copy.addAll(position, markers);
-		mapMarkers = copy;
+		mapMarkers.addAll(position, markers);
 	}
 
 	private void removeFromMapMarkersList(MapMarker marker) {
-		mapMarkers = Algorithms.removeFromList(mapMarkers, marker);
+		mapMarkers.remove(marker);
 	}
 
 	private void removeFromMapMarkersList(List<MapMarker> markers) {
-		mapMarkers = Algorithms.removeAllFromList(mapMarkers, markers);
+		mapMarkers.removeAll(markers);
 	}
 
 	// accessors to history markers:
 
 	private void addToMapMarkersHistoryList(MapMarker marker) {
-		mapMarkersHistory = Algorithms.addToList(mapMarkersHistory, marker);
+		mapMarkersHistory.add(marker);
 	}
 
 	private void addToMapMarkersHistoryList(List<MapMarker> markers) {
-		mapMarkersHistory = Algorithms.addAllToList(mapMarkersHistory, markers);
+		mapMarkersHistory.addAll(markers);
 	}
 
 	private void removeFromMapMarkersHistoryList(MapMarker marker) {
-		mapMarkersHistory = Algorithms.removeFromList(mapMarkersHistory, marker);
+		mapMarkersHistory.remove(marker);
 	}
 
 	private void removeFromMapMarkersHistoryList(List<MapMarker> markers) {
-		mapMarkersHistory = Algorithms.removeAllFromList(mapMarkersHistory, markers);
+		mapMarkersHistory.removeAll(markers);
 	}
 
 	// accessors to markers groups:

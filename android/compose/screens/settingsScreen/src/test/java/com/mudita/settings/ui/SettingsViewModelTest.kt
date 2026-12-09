@@ -59,6 +59,7 @@ class SettingsViewModelTest {
             soundEnabled = true,
             screenAlwaysOn = true,
             wifiOnlyEnabled = true,
+            mapUpdatesBadgeEnabled = true,
             sdCardExists = true,
             storageType = StorageType.PHONE,
             distanceUnits = MetricsConstants.KILOMETERS_AND_METERS
@@ -79,6 +80,7 @@ class SettingsViewModelTest {
             soundEnabled = true,
             screenAlwaysOn = true,
             wifiOnlyEnabled = true,
+            mapUpdatesBadgeEnabled = true,
             sdCardExists = true,
             storageType = StorageType.PHONE,
             distanceUnits = MetricsConstants.KILOMETERS_AND_METERS
@@ -86,15 +88,16 @@ class SettingsViewModelTest {
         val settingsItems = listOf(
             SettingItem.ScreenAlwaysOn(title = 1, isChecked = true),
             SettingItem.WifiOnly(title = 2, isChecked = true),
+            SettingItem.MapUpdatesBadge(3, isChecked = true),
             SettingItem.Storage(
-                title = 3,
+                title = 4,
                 options = listOf(
                     SettingItemAction.Checkable.CheckableItem.Card(isAvailable = true, isChecked = false),
                     SettingItemAction.Checkable.CheckableItem.Phone(isChecked = true)
                 )
             ),
             SettingItem.DistanceUnits(
-                title = 4,
+                title = 5,
                 options = listOf(
                     SettingItemAction.Checkable.CheckableItem.Miles(isChecked = false),
                     SettingItemAction.Checkable.CheckableItem.Kilometers(isChecked = true)
@@ -146,6 +149,18 @@ class SettingsViewModelTest {
 
         // Then
         verify { settingsRepository.saveWifiOnlyEnabled(true) }
+    }
+
+    @Test
+    fun `When map updates badge setting switched, then should save value in repository`() {
+        // Given
+        val settingItem = SettingItem.MapUpdatesBadge(title = 1, isChecked = false)
+
+        // When
+        viewModel.onItemSwitched(settingItem)
+
+        // Then
+        verify { settingsRepository.saveMapUpdatesBadgeEnabled(false) }
     }
 
     @Test

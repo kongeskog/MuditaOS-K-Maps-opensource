@@ -1,33 +1,28 @@
+import java.util.Properties
+
 pluginManagement {
-    val properties = java.util.Properties()
-    file("local.properties").takeIf { it.isFile }?.inputStream()?.use {
-        properties.load(java.io.InputStreamReader(it, Charsets.UTF_8))
-    }
-
-    extra["muditaUsername"] = properties.getProperty("mudita_repo_username")
-        ?: System.getenv("ARTIFACTORY_USERNAME")
-    extra["muditaPassword"] = properties.getProperty("mudita_repo_password")
-        ?: System.getenv("ARTIFACTORY_PASSWORD")
-    extra["muditaRepoUrl"] = properties.getProperty("mudita_nexus_repo_url")
-        ?: System.getenv("MUDITA_PRIVATE_REPOSITORY_URL")
-
     repositories {
-        mavenCentral()
         google()
+        mavenLocal()
+        mavenCentral()
         gradlePluginPortal()
-        maven {
-            url = uri(extra["muditaRepoUrl"].toString())
-            credentials {
-                username = extra["muditaUsername"].toString()
-                password = extra["muditaPassword"].toString()
-            }
-        }
     }
 }
 
-plugins {
-    val sentryPlugin = "0.0.43"
-    id("com.mudita.sentry.plugins.release") version sentryPlugin apply false
+gradle.beforeProject {
+    val localPropertiesFile = rootDir.resolve("local.properties")
+    val localProperties = Properties()
+
+    if (localPropertiesFile.exists()) {
+        localPropertiesFile.inputStream().use { localProperties.load(it) }
+    }
+
+    extra["muditaUsername"] = localProperties.getProperty("mudita_repo_username")
+        ?: System.getenv("ARTIFACTORY_USERNAME")
+    extra["muditaPassword"] = localProperties.getProperty("mudita_repo_password")
+        ?: System.getenv("ARTIFACTORY_PASSWORD")
+    extra["muditaRepoUrl"] = localProperties.getProperty("mudita_nexus_repo_url")
+        ?: System.getenv("MUDITA_PRIVATE_REPOSITORY_URL")
 }
 
 include(":app")

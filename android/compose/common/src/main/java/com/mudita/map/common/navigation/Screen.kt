@@ -7,6 +7,10 @@ import androidx.navigation.navOptions
 import com.google.gson.Gson
 
 sealed class Screen(val route: String) {
+    object OnboardingWelcome: Screen("onboarding_welcome")
+    object OnboardingOffline: Screen("onboarding_offline")
+    object OnboardingDownloadMapManually: Screen("onboarding_download_map_manually")
+    object OnboardingDownloadSuggestedMap: Screen("onboarding_download_suggested_map")
 	object Map: Screen("map") {
 		val ROUTE_WITH_ARGS = "$route$ARG_SEARCH_ITEM$ARG_NAV_ITEM"
 	}
@@ -49,4 +53,8 @@ fun NavController.navigateToMap(
 fun NavController.navigateToRequiredMaps(missingMapNames: List<String>, gson: Gson) {
 	val mapNamesJson = Uri.encode(gson.toJson(missingMapNames))
 	navigate(route = "${Screen.RequiredMaps.route}/$mapNamesJson")
+}
+
+fun NavController.navigateToDownload(isInitialSetup: Boolean = false) {
+    navigate(route = "${Screen.Download.route}/${isInitialSetup}")
 }

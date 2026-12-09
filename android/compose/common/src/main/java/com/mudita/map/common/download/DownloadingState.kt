@@ -10,7 +10,9 @@ sealed class DownloadingState {
         this is ErrorState.IoError || this is ErrorState.MemoryNotEnough
 
     val isInternetError: Boolean get() =
-        this is ErrorState.InternetConnectionError || this is ErrorState.InternetConnectionRetryFailed
+        this is ErrorState.InternetConnectionError ||
+        this is ErrorState.InternetConnectionRetryFailed ||
+        this is ErrorState.ReconnectingAfterOfflinePlus
 
     val isCancelable: Boolean get() =
         this is Downloading || this is Queued || this is PreparingMap
@@ -25,6 +27,8 @@ sealed class DownloadingState {
         object InternetConnectionRetryFailed : ErrorState()
         object IoError : ErrorState()
         object MemoryNotEnough : ErrorState()
+        object OfflinePlusEnabled : ErrorState()
+        object ReconnectingAfterOfflinePlus : ErrorState()
     }
 }
 
@@ -36,14 +40,19 @@ fun DownloadingState.getDownloadItemStateDescription(
     DownloadingState.Downloading ->
         downloadProgress.formattedRemainingTime(context)
 
-    DownloadingState.ErrorState.InternetConnectionError ->
+    is DownloadingState.ErrorState.InternetConnectionError,
+    is DownloadingState.ErrorState.ReconnectingAfterOfflinePlus ->
         context.getString(R.string.common_status_tryingtoreconnect)
+
+    DownloadingState.ErrorState.OfflinePlusEnabled ->
+        context.getString(R.string.common_status_paused)
 
     DownloadingState.ErrorState.InternetConnectionRetryFailed ->
         context.getString(R.string.common_label_downloadinterrupted)
 
     DownloadingState.ErrorState.IoError,
-    DownloadingState.ErrorState.MemoryNotEnough ->
+    DownloadingState.ErrorState.MemoryNotEnough,
+    DownloadingState.ErrorState.OfflinePlusEnabled ->
         context.getString(R.string.common_label_downloadfailed)
 
     DownloadingState.PreparingMap ->

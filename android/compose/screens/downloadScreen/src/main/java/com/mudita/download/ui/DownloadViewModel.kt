@@ -1,9 +1,9 @@
 package com.mudita.download.ui
 
-import com.mudita.maps.data.api.Resource as ResourceData
 import android.content.Context
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mudita.download.R
@@ -11,9 +11,20 @@ import com.mudita.download.domain.CancelDownloadUseCase
 import com.mudita.download.domain.DeleteDownloadFromDbUseCase
 import com.mudita.download.domain.DeleteMapUseCase
 import com.mudita.download.domain.GetIndexesUseCase
-import com.mudita.download.repository.models.*
+import com.mudita.download.repository.models.DownloadItem
+import com.mudita.download.repository.models.DownloadRegions
+import com.mudita.download.repository.models.Downloadable
+import com.mudita.download.repository.models.LocalIndex
+import com.mudita.download.repository.models.MapFile
+import com.mudita.download.repository.models.Resource
+import com.mudita.download.repository.models.ResourceGroup
+import com.mudita.download.repository.models.getFullDownloadSize
+import com.mudita.download.repository.models.removeById
 import com.mudita.download.repository.utils.DownloadManager
+import com.mudita.download.ui.DownloadViewModel.DownloadState.CurrentPageInfo
+import com.mudita.download.ui.DownloadViewModel.DownloadState.TabLoadingStatus
 import com.mudita.download.usecase.SetDownloadPausedUseCase
+import com.mudita.download.utils.DownloadNetworkMonitor
 import com.mudita.download.utils.isItemDownloaded
 import com.mudita.download.utils.loadObfData
 import com.mudita.map.common.IntentHandler
@@ -23,39 +34,47 @@ import com.mudita.map.common.download.DownloadingState
 import com.mudita.map.common.download.GetDownloadErrorNotificationUseCase
 import com.mudita.map.common.download.GetDownloadProgressUseCase
 import com.mudita.map.common.download.GetDownloadingStateUseCase
+import com.mudita.map.common.maps.IsMapUpdateAvailableUseCase
+import com.mudita.map.common.navigation.Screen
+import com.mudita.map.common.savedstate.SavedStateStringSet
+import com.mudita.map.common.utils.LOADING_INDICATOR_DELAY_MS
 import com.mudita.map.common.utils.memory.MemoryManager
+import com.mudita.map.common.utils.network.DownloadsNetworkStatus
 import com.mudita.map.common.utils.network.NetworkManager
 import com.mudita.map.common.utils.network.NetworkStatus
-import com.mudita.map.common.utils.network.NetworkType
+import com.mudita.map.common.utils.network.OfflineModeStatusObserver
 import dagger.hilt.android.lifecycle.HiltViewModel
-import java.io.File
-import java.net.SocketException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
-import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import net.osmand.IndexConstants
+import net.osmand.map.OsmandRegions
 import retrofit2.HttpException
+import java.io.File
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.inject.Inject
+import com.mudita.maps.data.api.Resource as ResourceData
 
 @HiltViewModel
 class DownloadViewModel @Inject constructor(
     private val networkManager: NetworkManager,
     private val memoryManager: MemoryManager,
+    private val downloadNetworkMonitor: DownloadNetworkMonitor,
     private val getIndexesUseCase: GetIndexesUseCase,
     private val deleteMapUseCase: DeleteMapUseCase,
     private val deleteDownloadFromDbUseCase: DeleteDownloadFromDbUseCase,
@@ -63,15 +82,23 @@ class DownloadViewModel @Inject constructor(
     private val setDownloadPausedUseCase: SetDownloadPausedUseCase,
     private val getDownloadingStateUseCase: GetDownloadingStateUseCase,
     private val getDownloadProgressUseCase: GetDownloadProgressUseCase,
+    private val offlineModeStatusObserver: OfflineModeStatusObserver,
     getDownloadErrorNotificationUseCase: GetDownloadErrorNotificationUseCase,
+    private val isMapUpdateAvailableUseCase: IsMapUpdateAvailableUseCase,
+    private val savedStateHandle: SavedStateHandle,
     @DispatcherQualifier.IO private val dispatcher: CoroutineDispatcher,
+    private val osmandRegions: OsmandRegions
 ) : ViewModel(), IntentHandler<DownloadViewModel.Intent> {
 
-    private val _uiState = MutableStateFlow(DownloadState())
+    private val _uiState = MutableStateFlow(DownloadState(
+        isInitialSetup = savedStateHandle.get<Boolean>(Screen.ITEM_FLAG) ?: false
+    ))
     val uiState: StateFlow<DownloadState> = _uiState.asStateFlow()
 
     private val _action = MutableStateFlow<Action>(Action.Empty)
     val action: StateFlow<Action> = _action.asStateFlow()
+
+    private val requestedDownloadIds = SavedStateStringSet(savedStateHandle, KEY_REQUESTED_DOWNLOAD_IDS)
 
     val errorNotifications: Flow<Pair<Downloadable, DownloadingState.ErrorState?>> =
         getDownloadErrorNotificationUseCase()
@@ -83,7 +110,7 @@ class DownloadViewModel @Inject constructor(
     private class Page(
         val resources: List<Resource>,
         val downloadRegions: DownloadRegions? = null,
-        var firstVisibleItemIndex: Int = 0,
+        var id: String = PAGE_ROOT_ID,
     )
 
     private val titles = ArrayDeque<String>()
@@ -96,14 +123,23 @@ class DownloadViewModel @Inject constructor(
 
     private var downloadedMapsDuplicates = listOf<String>()
     private var shouldUpdateDownloadItemsAfterEdit: Boolean = false
+    private var downloadedTabLoaderJob: Job? = null
+    private var allMapsTabLoaderJob: Job? = null
 
     private var rootResourceGroup: ResourceGroup? = null
 
+    private var isLoadingMaps = false
+    private var regionsLoaded = false
+
     init {
+        startDownloadedTabLoaderJob()
         observeUiState()
+        collectOfflineModeStatus()
         collectNetworkStatus()
         collectDownloadingState()
         collectDownloadProgress()
+        observeRegionsLoaded()
+        observeMapUpdatesBadge()
     }
 
     override fun obtainIntent(intent: Intent) {
@@ -119,9 +155,40 @@ class DownloadViewModel @Inject constructor(
         search(query)
     }
 
+    private fun startDownloadedTabLoaderJob() {
+        downloadedTabLoaderJob = viewModelScope.launch {
+            delay(LOADING_INDICATOR_DELAY_MS)
+            _uiState.update { it.copy(downloadTabLoadingStatus = TabLoadingStatus.LOADING) }
+        }
+    }
+
+    private fun startAllMapsTabLoaderJob() {
+        allMapsTabLoaderJob?.cancel()
+        allMapsTabLoaderJob = viewModelScope.launch {
+            delay(LOADING_INDICATOR_DELAY_MS)
+            _uiState.update { it.copy(allMapsTabLoadingStatus = TabLoadingStatus.LOADING) }
+        }
+    }
+
     private fun collectDownloadingState() {
         getDownloadingStateUseCase()
             .onEach(::onDownloadingStateChanged)
+            .launchIn(viewModelScope)
+    }
+
+    private fun observeMapUpdatesBadge() {
+        isMapUpdateAvailableUseCase()
+            .onEach { available ->
+                _uiState.update { it.copy(showDownloadTabBadge = available && !it.isInitialSetup) } }
+            .launchIn(viewModelScope)
+    }
+
+    private fun collectOfflineModeStatus() {
+        offlineModeStatusObserver
+            .offlineModeEnabled()
+            .onEach { enabled ->
+                _uiState.update { it.copy(offlineModeEnabled = enabled) }
+            }
             .launchIn(viewModelScope)
     }
 
@@ -131,20 +198,37 @@ class DownloadViewModel @Inject constructor(
             .launchIn(viewModelScope)
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private fun collectNetworkStatus() {
-        networkManager.networkStatus.distinctUntilChanged().flatMapLatest { status ->
-            val mapsNotLoaded = !_uiState.value.indexesFetched
-            _uiState.update {
-                val isNetworkAvailable = status == NetworkStatus.Available
-                it.copy(isNetworkAvailable = isNetworkAvailable)
+    private fun observeRegionsLoaded() {
+        DownloadManager.regionsLoaded
+            .onEach { loaded ->
+                regionsLoaded = loaded
+                modifyState()
             }
-            if (mapsNotLoaded) {
-                getResources() // Might load the cached ResourceGroups.
-            } else {
-                emptyFlow()
+            .launchIn(viewModelScope)
+    }
+
+    private fun collectNetworkStatus() = viewModelScope.launch {
+        networkManager.networkStatus.distinctUntilChanged()
+            .collectLatest { status ->
+                _uiState.update {
+                    val isNetworkAvailable = status == NetworkStatus.Available && !it.offlineModeEnabled
+                    it.copy(isNetworkAvailable = isNetworkAvailable)
+                }
+                loadMaps()
             }
-        }.launchIn(viewModelScope)
+    }
+
+    private suspend fun loadMaps() {
+        if (isLoadingMaps) return
+        isLoadingMaps = true
+        try {
+            // Start loader here instead of init to show loader not only on screen start,
+            // but also when network wasn't available at start, and became available later
+            startAllMapsTabLoaderJob()
+            getResources().collect {}  // Might load the cached ResourceGroups.
+        } finally {
+            isLoadingMaps = false
+        }
     }
 
     fun cancelDownload(item: Downloadable) {
@@ -172,7 +256,7 @@ class DownloadViewModel @Inject constructor(
             viewModelScope.launch(dispatcher) {
                 deleteDownloadFromDbUseCase(downloadItem.fileName)
             }
-            DownloadManager.downloadQueue.remove(downloadItem)
+            DownloadManager.downloadQueue.removeById(downloadItem)
         }
         downloadItem?.downloaded = false
         viewModelScope.launch(dispatcher) {
@@ -205,6 +289,11 @@ class DownloadViewModel @Inject constructor(
         _uiState.update { it.copy(downloadingStateMap = stateMap) }
     }
 
+    fun onInitialSetupNoWiFiDialogDismissed() {
+        downloadNetworkMonitor.cancel()
+        _action.update { Action.Empty }
+    }
+
     fun onActionCanceled() {
         setDownloadPausedUseCase(false)
         _action.update { Action.Empty }
@@ -214,7 +303,8 @@ class DownloadViewModel @Inject constructor(
         onActionCanceled()
     }
 
-    fun onDownloadCanceled() {
+    fun onDownloadCanceled(downloadable: Downloadable? = null) {
+        downloadable?.let(::untrackRequestedDownload)
         onActionCanceled()
     }
 
@@ -246,14 +336,22 @@ class DownloadViewModel @Inject constructor(
 
     fun clearSearchState() {
         pages.clear()
-        pages.add(Page(allMaps))
+        pages.add(Page(allMaps.toList()))
         titles.clear()
-        _uiState.update { it.copy(isSearchResultEmpty = false, searchQuery = "") }
+        _uiState.update { it.copy(isSearchResultEmpty = false, searchQuery = "", searchMode = false) }
         modifyState()
     }
 
     fun cancelSearchMode() {
         _action.update { Action.CancelSearch }
+    }
+
+    fun enterSearchMode() {
+        _uiState.update { it.copy(searchMode = true) }
+    }
+
+    fun closeSearchMode() {
+        _uiState.update { it.copy(searchMode = false) }
     }
 
     private fun cancelEditMode() {
@@ -282,7 +380,12 @@ class DownloadViewModel @Inject constructor(
                     is DownloadRegions -> false
                 }
             }
-            pages.add(Page(itemsStartingWithQuery.plus(itemsNotStartingWithQuery)))
+            pages.add(
+                Page(
+                    resources = itemsStartingWithQuery.plus(itemsNotStartingWithQuery),
+                    id = PAGE_SEARCH_ID
+                )
+            )
             if (downloadIndexes.isEmpty()) {
                 _uiState.update { it.copy(isSearchResultEmpty = true) }
             }
@@ -333,7 +436,7 @@ class DownloadViewModel @Inject constructor(
                             readFiles = readFiles,
                             indexFileNames = indexFileNames,
                             indexFiles = indexFiles,
-                            osmandRegions = DownloadManager.appRegions,
+                            osmandRegions = osmandRegions,
                         )
                         getSdCardPath(IndexConstants.MAPS_PATH)?.let {
                             loadObfData(
@@ -342,7 +445,7 @@ class DownloadViewModel @Inject constructor(
                                 readFiles = readFiles,
                                 indexFileNames = indexFileNames,
                                 indexFiles = indexFiles,
-                                osmandRegions = DownloadManager.appRegions,
+                                osmandRegions = osmandRegions,
                             )
                         }
                     }
@@ -368,7 +471,6 @@ class DownloadViewModel @Inject constructor(
     fun onItemClicked(
         resource: Resource,
         isSearchMode: Boolean,
-        firstVisibleItemIndex: Int,
     ) {
         viewModelScope.launch(dispatcher) {
             when (resource) {
@@ -377,48 +479,50 @@ class DownloadViewModel @Inject constructor(
                 }
 
                 is ResourceGroup -> {
-                    val downloadIndexes = mutableListOf<Resource>()
-                    downloadIndexes.addAll(resource.groups)
-
                     if (isSearchMode) {
                         clearSearchState()
                         cancelSearchMode()
                     }
-
-                    var downloadRegions: DownloadRegions? = null
-                    if (resource.isSingleCountry) {
-                        if (resource.allDownloadItems.size > 1) {
-                            downloadRegions = DownloadRegions(resource.name, resource.allDownloadItems)
-                        }
-                        downloadIndexes.addAll(resource.individualDownloadItems)
-                    } else {
-                        resource.individualDownloadItems.forEach {
-                            val group = ResourceGroup(
-                                name = it.name,
-                                individualDownloadItems = mutableListOf(it)
-                            )
-                            downloadIndexes.add(group)
-                        }
-                    }
-                    pages.lastOrNull()?.firstVisibleItemIndex = firstVisibleItemIndex
+                    val (resources, downloadRegions) = computePageContent(resource)
                     pages.add(
                         Page(
-                            resources = downloadIndexes.sortedWith(Resource.NameComparator),
+                            resources = resources,
                             downloadRegions = downloadRegions,
+                            id = resource.id,
                         )
                     )
                     titles.add(resource.name)
                 }
 
                 is DownloadRegions -> {
+                    var downloadSize = 0.0
                     resource.regions.forEach {
-                        if (downloadedItems.isItemDownloaded(it)) it.downloaded = true
+                        var size = it.getFullDownloadSize()
+                        if (downloadedItems.isItemDownloaded(it)) {
+                            it.downloaded = true
+                            size = 0.0
+                        }
+                        downloadSize += size
                     }
-                    downloadMap(resource)
+                    if (_uiState.value.isInitialSetup) {
+                        if (checkInternetAndMemory(resource, downloadSize)) {
+                            downloadMap(resource)
+                        }
+                    } else {
+                        downloadMap(resource)
+                    }
                 }
             }
             modifyState()
         }
+    }
+
+    fun onReloadClicked() {
+        viewModelScope.launch { loadMaps() }
+    }
+
+    fun onSkipInitialSetupClicked() {
+        _action.update { Action.ConfirmSkipInitialSetup }
     }
 
     private inline fun <reified T : DownloadingState> getMapsWithState(): List<DownloadItem> =
@@ -485,6 +589,7 @@ class DownloadViewModel @Inject constructor(
                         when (it.throwable) {
                             is UnknownHostException, is SocketException, is SocketTimeoutException, is HttpException -> {
                                 _uiState.update { state -> state.copy(isNetworkAvailable = false) }
+                                modifyState()
                             }
                         }
                     }
@@ -500,9 +605,7 @@ class DownloadViewModel @Inject constructor(
                             .associateBy { downloadable -> downloadable.id }
                             .also(allDownloadableItems::putAll)
                         rootResourceGroup = it.model
-                        pages.clear()
-                        pages.add(Page(allMaps))
-                        titles.clear()
+                        rebuildPages()
                         updateIsUpdateAvailableState(downloadedItems.filterIsInstance<LocalIndex>())
                         collectDownloadingItems()
                         if (_uiState.value.searchQuery.isNotBlank()) {
@@ -536,8 +639,41 @@ class DownloadViewModel @Inject constructor(
                 }
             }
             if (map.currentDownloadingProvince == null) return
+            trackRequestedDownloads(maps.map { it.id })
+        } else {
+            trackRequestedDownloads(listOf(map.id))
         }
         _action.update { Action.Download(map) }
+    }
+
+    private fun trackRequestedDownloads(ids: List<String>) {
+        if (!_uiState.value.isInitialSetup) return
+        requestedDownloadIds.addAll(ids)
+    }
+
+    private fun untrackRequestedDownload(downloadable: Downloadable) {
+        if (!_uiState.value.isInitialSetup) return
+        when (downloadable) {
+            is DownloadItem -> requestedDownloadIds.remove(downloadable.id)
+            is DownloadRegions -> requestedDownloadIds.removeAll(downloadable.regions.map { it.id })
+        }
+        modifyState()
+    }
+
+    private fun computeInitialSetupDownloadState(
+        downloadingStateMap: Map<String, DownloadingState>,
+    ): InitialSetupDownloadState {
+        if (!_uiState.value.isInitialSetup || requestedDownloadIds.isEmpty()) {
+            return InitialSetupDownloadState.IDLE
+        }
+        val allDone = requestedDownloadIds.all { id ->
+            val state = downloadingStateMap[id]
+            val inProgress = state != null && state != DownloadingState.Default
+            if (inProgress) return@all false
+            val item = allDownloadableItems[id] as? DownloadItem ?: return@all false
+            downloadedItems.isItemDownloaded(item)
+        }
+        return if (allDone) InitialSetupDownloadState.FINISHED else InitialSetupDownloadState.IN_PROGRESS
     }
 
     private fun searchAndAddResources(
@@ -564,12 +700,84 @@ class DownloadViewModel @Inject constructor(
         downloadIndexes.addAll(foundItems)
     }
 
+    private fun computePageContent(group: ResourceGroup): Pair<List<Resource>, DownloadRegions?> {
+        val items = mutableListOf<Resource>()
+        items.addAll(group.groups)
+        var downloadRegions: DownloadRegions? = null
+        if (group.isSingleCountry) {
+            if (group.allDownloadItems.size > 1) {
+                downloadRegions = DownloadRegions(group.id, group.allDownloadItems)
+            }
+            items.addAll(group.individualDownloadItems)
+        } else {
+            group.individualDownloadItems.forEach {
+                items.add(ResourceGroup(id = it.id, name = it.name, individualDownloadItems = mutableListOf(it)))
+            }
+        }
+        return items.sortedWith(Resource.NameComparator) to downloadRegions
+    }
+
+    private fun findGroupById(id: String, groups: List<Resource> = allMaps): ResourceGroup? {
+        for (resource in groups) {
+            if (resource is ResourceGroup) {
+                if (resource.id == id) return resource
+                findGroupById(id, resource.groups)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun rebuildPages() {
+        if (pages.isEmpty()) {
+            pages.add(Page(allMaps.toList(), id = PAGE_ROOT_ID))
+            return
+        }
+        val rebuilt = mutableListOf<Page>()
+        val rebuiltTitles = mutableListOf<String>()
+        for (page in pages) {
+            when (page.id) {
+                PAGE_ROOT_ID -> rebuilt.add(Page(allMaps.toList(), id = PAGE_ROOT_ID))
+                PAGE_SEARCH_ID -> rebuilt.add(page)
+                else -> {
+                    val group = findGroupById(page.id)
+                    if (group != null) {
+                        val (resources, regions) = computePageContent(group)
+                        rebuilt.add(Page(resources, regions, page.id))
+                        rebuiltTitles.add(group.name)
+                    } else {
+                        val item = allDownloadableItems[page.id] as? DownloadItem ?: break
+                        val syntheticGroup = ResourceGroup(id = item.id, name = item.name, individualDownloadItems = listOf(item))
+                        val (resources, regions) = computePageContent(syntheticGroup)
+                        rebuilt.add(Page(resources, regions, page.id))
+                        rebuiltTitles.add(item.name)
+                    }
+                }
+            }
+        }
+        pages.clear()
+        pages.addAll(rebuilt)
+        titles.clear()
+        titles.addAll(rebuiltTitles)
+    }
+
     private fun checkInternetAndMemory(downloadable: Downloadable, downloadingMB: Double): Boolean =
         checkInternetConnection(downloadable) && hasMemorySpace(downloadable, downloadingMB)
 
     private fun modifyState() {
+        val indexesFetched = allMaps.isNotEmpty()
         _uiState.update {
             val lastPage = pages.lastOrNull()
+            val downloadTabLoadingStatus = resolveTabLoadingStatus(
+                isDataReady = isDownloadedTabDataReady(state = it),
+                currentStatus = it.downloadTabLoadingStatus,
+                loaderJob = downloadedTabLoaderJob
+            )
+            val allMapsTabLoadingStatus = resolveTabLoadingStatus(
+                isDataReady = indexesFetched || !it.isNetworkAvailable,
+                currentStatus = it.allMapsTabLoadingStatus,
+                loaderJob = allMapsTabLoaderJob
+            )
+
             it.copy(
                 downloadedItems = downloadedItems,
                 isLoadingDownloadedItems = isLoadingDownloadedItems,
@@ -577,29 +785,79 @@ class DownloadViewModel @Inject constructor(
                 downloadIndexes = lastPage?.resources ?: emptyList(),
                 screenTitle = titles.lastOrNull(),
                 isRootIndex = pages.size <= 1,
-                indexesFetched = allMaps.isNotEmpty(),
-                firstVisibleItemIndex = lastPage?.firstVisibleItemIndex ?: 0,
+                indexesFetched = indexesFetched,
+                currentPageInfo = CurrentPageInfo(
+                    depth = pages.size - 1,
+                    id = lastPage?.id.orEmpty(),
+                ),
+                initialSetupDownloadState = computeInitialSetupDownloadState(it.downloadingStateMap),
+                allMapsTabLoadingStatus = allMapsTabLoadingStatus,
+                downloadTabLoadingStatus = downloadTabLoadingStatus,
             )
         }
     }
 
-    private fun checkInternetConnection(downloadable: Downloadable): Boolean = when {
-        !networkManager.isNetworkReachable(NetworkType.WI_FI_ONLY) -> {
-            _action.update { Action.ShowWifiNetworkError(downloadable) }
-            false
+    /**
+     * Check if downloaded tab data is ready to be displayed. Data is considered ready if:
+     * - loading of downloaded items is finished,
+     * - all maps were loaded if network is available (they can be not loaded if network is not available);
+     * necessary to show status of items that are downloading, in queue etc.
+     * - regions are loaded; necessary to get data like name of downloaded item, check
+     * [com.mudita.download.ui.components.DownloadedMapItemView] and `getNameToDisplay` for more details).
+     */
+    private fun isDownloadedTabDataReady(state: DownloadState): Boolean {
+        val shouldWaitForAllMapsLoaded = allMaps.isEmpty() && state.isNetworkAvailable
+        return !isLoadingDownloadedItems && !shouldWaitForAllMapsLoaded && regionsLoaded
+    }
+
+    private fun resolveTabLoadingStatus(
+        isDataReady: Boolean,
+        currentStatus: TabLoadingStatus,
+        loaderJob: Job?
+    ): TabLoadingStatus =
+        if (isDataReady) {
+            if (currentStatus == TabLoadingStatus.INITIALIZING) {
+                loaderJob?.cancel()
+            }
+            TabLoadingStatus.FINISHED
+        } else {
+            currentStatus
         }
 
-        !networkManager.isNetworkReachable(NetworkType.ALL) -> {
+    private fun checkInternetConnection(downloadable: Downloadable): Boolean = when (networkManager.downloadsNetworkStatus.value) {
+        DownloadsNetworkStatus.WifiRequired -> {
+            if (_uiState.value.isInitialSetup) onNoWiFiInInitialSetup(downloadable)
+            else _action.update { Action.ShowWifiNetworkError(downloadable) }
+            false
+        }
+        DownloadsNetworkStatus.Unavailable -> {
             _action.update { Action.ShowNetworkError(downloadable) }
             false
         }
+        DownloadsNetworkStatus.Available -> true
+    }
 
-        else -> true
+    private fun onNoWiFiInInitialSetup(downloadable: Downloadable) {
+        val onlyWiFiNotAvailable = downloadNetworkMonitor.checkOnlyWiFiNotAvailable(viewModelScope) {
+            onActionCanceled()
+            onItemClicked(downloadable as Resource, false)
+        }
+        if (onlyWiFiNotAvailable) {
+            _action.update { Action.ShowInitialSetupNoWifiDialog }
+        } else {
+            _action.update { Action.ShowNetworkError(downloadable) }
+        }
     }
 
     private fun hasMemorySpace(downloadable: Downloadable, downloadingMB: Double): Boolean = when {
         !memoryManager.hasEnoughSpace(downloadingMB) -> {
-            _action.update { Action.ShowMemoryError(downloadable) }
+            _action.update {
+                if (_uiState.value.isInitialSetup) {
+                    Action.ShowInitialSetupMemoryError(downloadable)
+                } else {
+                    Action.ShowMemoryError(downloadable)
+                }
+            }
             false
         }
 
@@ -614,9 +872,9 @@ class DownloadViewModel @Inject constructor(
         private val orderIndex: Int
     ) {
         MAP_DATA(
-            R.string.local_indexes_cat_map,
-            R.drawable.ic_map,
-            10
+            resId = R.string.local_indexes_cat_map,
+            iconResource = R.drawable.ic_map,
+            orderIndex = 10
         );
 
         fun getHumanString(ctx: Context): String {
@@ -650,12 +908,16 @@ class DownloadViewModel @Inject constructor(
         }
     }
 
+    enum class InitialSetupDownloadState { IDLE, IN_PROGRESS, FINISHED }
+
     data class DownloadState(
+        val isInitialSetup: Boolean = false,
         override val downloadedItems: Set<MapFile> = emptySet(),
         val isLoadingDownloadedItems: Boolean = true,
         val downloadRegions: DownloadRegions? = null,
         val downloadIndexes: List<Resource> = emptyList(),
         override val downloadProgressMap: Map<String, DownloadProgress> = emptyMap(),
+        val offlineModeEnabled: Boolean = false,
         val isNetworkAvailable: Boolean = true,
         val isSearchResultEmpty: Boolean = false,
         override val downloadingStateMap: Map<String, DownloadingState> = emptyMap(),
@@ -663,10 +925,20 @@ class DownloadViewModel @Inject constructor(
         val searchQuery: String = "",
         val isRootIndex: Boolean = true,
         val indexesFetched: Boolean = false,
-        val firstVisibleItemIndex: Int = 0,
+        val currentPageInfo: CurrentPageInfo = CurrentPageInfo(),
+        val initialSetupDownloadState: InitialSetupDownloadState = InitialSetupDownloadState.IDLE,
+        val allMapsTabLoadingStatus: TabLoadingStatus = TabLoadingStatus.INITIALIZING,
+        val downloadTabLoadingStatus: TabLoadingStatus = TabLoadingStatus.INITIALIZING,
+        val searchMode: Boolean = false,
+        val showDownloadTabBadge: Boolean = false,
     ) : DownloadItemInfo {
-        val downloadIndexesHash: Int = downloadIndexes.fold(0) { hash, resource ->
-            hash + resource.id.hashCode() * 31
+        data class CurrentPageInfo(
+            val depth: Int = 0,
+            val id: String = "",
+        )
+
+        enum class TabLoadingStatus {
+            INITIALIZING, LOADING, FINISHED,
         }
     }
 
@@ -674,11 +946,14 @@ class DownloadViewModel @Inject constructor(
         data class Download(val map: Downloadable) : Action()
         data class CancelDownload(val map: Downloadable) : Action()
         object Empty : Action()
+        object ConfirmSkipInitialSetup : Action()
         object CancelSearch : Action()
         object CancelEditMode : Action()
         data class ShowNetworkError(val map: Downloadable) : Action()
         data class ShowWifiNetworkError(val map: Downloadable) : Action()
         data class ShowMemoryError(val map: Downloadable) : Action()
+        data class ShowInitialSetupMemoryError(val map: Downloadable) : Action()
+        object ShowInitialSetupNoWifiDialog : Action()
     }
 
     sealed class Intent {
@@ -687,6 +962,9 @@ class DownloadViewModel @Inject constructor(
 
     companion object {
         private const val DEFAULT_WORLD_MAP_FILENAME = "World_basemap_mini"
+        private const val PAGE_ROOT_ID = "root"
+        private const val PAGE_SEARCH_ID = "search"
+        private const val KEY_REQUESTED_DOWNLOAD_IDS = "requestedDownloadIds"
     }
 }
 
@@ -704,7 +982,7 @@ fun List<Resource>.allDownloadableItems(): List<Downloadable> =
                 }
 
                 is ResourceGroup -> {
-                    add(DownloadRegions(resource.name, resource.allDownloadItems))
+                    add(DownloadRegions(resource.id, resource.allDownloadItems))
                     addAll(resource.individualDownloadItems)
                     addAll(resource.groups.allDownloadableItems())
                 }

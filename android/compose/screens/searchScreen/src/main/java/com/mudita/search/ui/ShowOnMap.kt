@@ -11,7 +11,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.mudita.kompakt.commonUi.KompaktTypography500
 import com.mudita.kompakt.commonUi.KompaktTypography900
 import com.mudita.kompakt.commonUi.components.KompaktIconButton
 import com.mudita.search.R
@@ -27,7 +26,7 @@ fun ShowOnMap(onClick: () -> Unit) {
     ) {
         KompaktIconButton(
             modifier = Modifier.padding(start = 8.dp),
-            com.mudita.map.common.R.drawable.ic_location
+            iconResId = com.mudita.map.common.R.drawable.ic_location
         )
         Text(
             text = stringResource(id = R.string.show_on_map).uppercase(),

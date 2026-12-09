@@ -3,7 +3,11 @@ package com.mudita.maps.data.api
 sealed class Resource<out T>{
     data class Success<T>(val model: T): Resource<T>()
     data class Error<T>(val throwable: Throwable, var model : T? = null): Resource<T>()
-    data class Loading(val progressFraction: Double = 0.0, val chunkFinished: Boolean = false): Resource<Nothing>()
+    data class Loading(
+        val progressFraction: Double = 0.0,
+        val chunkFinished: Boolean = false,
+        val extractionFactor: Double = 1.0
+    ) : Resource<Nothing>()
 }
 
 fun <T, R> Resource<T>.map(transform: (T) -> R): Resource<R> =

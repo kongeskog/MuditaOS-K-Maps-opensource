@@ -1,6 +1,5 @@
 package com.mudita.download.ui.components
 
-import com.mudita.download.R as downloadR
 import com.mudita.map.common.R as commonR
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -90,7 +89,8 @@ fun AllMapItemView(
                         !isSearchMode && !downloadProgressEnabled ->
                             null
 
-                        downloadingState == ErrorState.InternetConnectionError ->
+                        downloadingState == ErrorState.InternetConnectionError ||
+                                downloadingState == ErrorState.ReconnectingAfterOfflinePlus ->
                             stringResource(id = string.common_status_tryingtoreconnect)
 
                         downloadingState == DownloadingState.PreparingMap ->
@@ -124,7 +124,7 @@ fun AllMapItemView(
                     Icon(
                         painter = when {
                             downloadingState.isError -> commonR.drawable.ic_alert
-                            downloadingState.isCancelable -> commonR.drawable.ic_cancel
+                            downloadingState.isCancelable -> commonR.drawable.ic_cancel_outlined_small
                             isDownloaded -> commonR.drawable.ic_success
                             else -> commonR.drawable.ic_download
                         }.let { painterResource(it) },
@@ -166,7 +166,7 @@ fun AllMapItemView(
                     }
             ) {
                 Icon(
-                    painter = painterResource(id = downloadR.drawable.ic_all_regions),
+                    painter = painterResource(id = commonR.drawable.ic_all_regions),
                     contentDescription = null
                 )
                 Column(
@@ -187,7 +187,8 @@ fun AllMapItemView(
 
                     Text(
                         text = when {
-                            downloadingState == ErrorState.InternetConnectionError ->
+                            downloadingState == ErrorState.InternetConnectionError ||
+                                    downloadingState == ErrorState.ReconnectingAfterOfflinePlus ->
                                 stringResource(string.common_status_tryingtoreconnect)
 
                             downloadingState == DownloadingState.PreparingMap ->
@@ -216,7 +217,7 @@ fun AllMapItemView(
                 Icon(
                     painter = when {
                         downloadingState.isError -> commonR.drawable.ic_alert
-                        downloadingState.isCancelable -> commonR.drawable.ic_cancel
+                        downloadingState.isCancelable -> commonR.drawable.ic_cancel_outlined_small
                         isDownloaded -> commonR.drawable.ic_success
                         else -> commonR.drawable.ic_download
                     }.let { painterResource(it) },

@@ -1,9 +1,11 @@
 package com.mudita.menu.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -18,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import com.mudita.kompakt.commonUi.KompaktTypography500
 import com.mudita.kompakt.commonUi.colorBlack
 import com.mudita.kompakt.commonUi.components.DashedHorizontalDivider
+import com.mudita.map.common.ui.DotBadge
 import com.mudita.menu.repository.model.MenuItem
 import com.mudita.map.common.R as commonR
 
@@ -26,6 +29,7 @@ fun MenuItemView(
     menuItem: MenuItem,
     isLast: Boolean,
     showAlert: Boolean,
+    showBadge: Boolean = false,
     onItemClicked: (MenuItem) -> Unit
 ) {
     val itemIcon = painterResource(id = menuItem.icon)
@@ -35,11 +39,19 @@ fun MenuItemView(
             .clickable { onItemClicked(menuItem) }
             .fillMaxWidth()
     ) {
-        Icon(
-            modifier = Modifier.padding(start = 16.dp),
-            painter = itemIcon,
-            contentDescription = null
-        )
+        Box(modifier = Modifier.padding(start = 16.dp)) {
+            Icon(
+                painter = itemIcon,
+                contentDescription = null
+            )
+            if (showBadge) {
+                DotBadge(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 6.dp, y = (-6).dp),
+                )
+            }
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -80,12 +92,13 @@ fun MenuItemView(
 }
 
 @Composable
-@Preview
+@Preview(showBackground = true)
 fun SettingItemViewPreview() {
     MenuItemView(
         menuItem = MenuItem.ManageMaps,
         isLast = false,
         showAlert = true,
+        showBadge = true,
         onItemClicked = {}
     )
 }

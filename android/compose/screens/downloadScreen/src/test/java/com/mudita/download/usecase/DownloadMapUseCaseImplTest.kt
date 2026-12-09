@@ -51,6 +51,7 @@ class DownloadMapUseCaseImplTest {
     fun `Given map item, when downloadMapUseCase is invoked, then should call downloadMap from repository`() = runTest {
         // Given
         val map = DownloadItem(
+            id = "masovia_poland",
             name = "Mazowieckie",
             description = "297 MB",
             fileName = "Poland_mazowieckie_europe.zip",

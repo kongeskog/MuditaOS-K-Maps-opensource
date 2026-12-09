@@ -1,0 +1,181 @@
+apply plugin: 'org.jetbrains.kotlinx.kover'
+
+kover {
+    merge {
+        subprojects {
+            it.path != ":pagination"
+        }
+        // report executing 'jvm' (java libraries) and 'debug' (android libraries) variants
+        createVariant("main") {
+            add(["debug"], true)
+            add(["jvm"], true)
+        }
+    }
+
+    reports {
+        filters {
+
+            excludes {
+                classes(
+                        "*Composable*",
+                        "**_Factory\$*",
+                        "**ScreenKt",
+                        "**ScreenKt\$*",
+                        "**Screen",
+                        "**Screen\$*",
+                        "**Activity",
+                        "**Activity\$*",
+                        "**ActivityKt",
+                        "**ActivityKt\$*",
+                        "**Service",
+                        "**Service\$*",
+                        "**ServiceKt",
+                        "**ServiceKt\$*",
+                        "com.mudita.map.common.enums.*",
+                        "com.mudita.map.common.model.*",
+                        "com.mudita.map.common.navigation.*",
+                        "com.mudita.map.common.sharedPrefs.*",
+                        "com.mudita.map.common.ui.*",
+                        "com.mudita.map.ui.route.*",
+
+                        // Db & API
+                        "com.mudita.maps.data.db.*",
+                        "*.*Retrofit*",
+
+                        // Generated
+                        "*BuildConfig",
+                        "*ComposableSingletons*",
+                        "*Constants**",
+
+                        /* DI */
+                        "*.*Module**",
+                        "com.mudita.**.di.*",
+
+                        /* Hilt generated */
+                        "dagger.hilt.internal.*",
+                        "hilt_aggregated_deps.*",
+
+                        // Specific classes
+                        "com.mudita.map.common.utils.ComposeExtKt*",
+                        "com.mudita.map.common.utils.DragKt*",
+                        "com.mudita.map.common.utils.OsmAndFormatter*",
+                        "com.mudita.map.common.utils.VibrationFeedbackManagerImpl",
+                        "com.mudita.map.common.utils.route.TurnTypeExtKt*",
+                        "com.mudita.map.common.utils.network.OfflineModeStatusObserverImpl*",
+                        "com.mudita.search.ui.utils.CheckDrawableKt*",
+                        "com.mudita.settings.ui.DimensKt*",
+                        "com.mudita.download.ui.TabRowItem",
+
+                        // Package excludes
+                        "com.example.android.common.view.*",
+                        "com.github.ksoichiro.android.observablescrollview.*",
+                        "net.osmand.aidl.**",
+                        "net.osmand.view.*",
+                        "net.osmand.plus.activities.navgraph.*",
+                        "net.osmand.plus.activities.search.*",
+                        "net.osmand.plus.widgets.*",
+                        "net.osmand.plus.views.*",
+                        "net.osmand.plus.voice.*",
+                        "net.osmand.plus.mapcontextmenu.*",
+                        "net.osmand.plus.backup.*",
+                        "net.osmand.plus.base.*",
+                        "net.osmand.plus.configmap.*",
+                        "net.osmand.plus.dashboard.*",
+                        "net.osmand.plus.dialogs.*",
+                        "net.osmand.plus.download.ui.*",
+                        "net.osmand.plus.helpers.*",
+                        "net.osmand.plus.importfiles.*",
+                        "net.osmand.plus.mapcontextmenu.*",
+                        "net.osmand.plus.mapmarkers.*",
+                        "net.osmand.plus.measurementtool.*",
+                        "net.osmand.plus.myplaces.*",
+                        "net.osmand.plus.notifications.*",
+                        "net.osmand.plus.onlinerouting.**",
+                        "net.osmand.plus.plugins.**",
+                        "net.osmand.plus.quickaction.*",
+                        "net.osmand.plus.receivers.*",
+                        "net.osmand.plus.render.*",
+                        "net.osmand.plus.routepreparationmenu.**",
+                        "net.osmand.plus.settings.backend.**",
+                        "net.osmand.plus.settings.bottomsheets.*",
+                        "net.osmand.plus.settings.datastorage.*",
+                        "net.osmand.plus.settings.fragments.*",
+                        "net.osmand.plus.settings.preferences.*",
+                        "net.osmand.plus.track.fragments.*",
+                        "net.osmand.plus.track.cards.*",
+                        "net.osmand.plus.track.views.*",
+                        "net.osmand.plus.track.widgets.*",
+                        "net.osmand.plus.transport.*",
+
+                        "**Layout",
+                        "**Layout\$*",
+                        "**Adapter",
+                        "**Adapter\$*",
+                        "**WebView",
+                        "**WebView\$*",
+                        "**ListView",
+                        "**ListView\$*",
+                        "**ScrollView",
+                        "**ScrollView\$*",
+                        "**Fragment",
+                        "**Fragment\$*",
+                        "**FragmentKt",
+                        "**FragmentKt\$*",
+                        "**Dialog",
+                        "**Dialog\$*",
+                        "**DialogKt",
+                        "**DialogKt\$*"
+                )
+
+                annotatedBy(
+                        "*Generated",
+                        "androidx.compose.runtime.Composable",
+                        "dagger.hilt.android.AndroidEntryPoint"
+                )
+
+                inheritedFrom(
+                        "com.google.gson.JsonDeserializer",
+                        "com.google.gson.JsonSerializer",
+
+                        // Android XML UI base classes
+                        "android.app.Fragment",
+                        "androidx.fragment.app.Fragment",
+                        "android.app.Dialog",
+                        "androidx.appcompat.app.AlertDialog",
+                        "androidx.recyclerview.widget.RecyclerView\$Adapter",
+                        "androidx.recyclerview.widget.RecyclerView\$ViewHolder",
+                        "android.view.View",
+                        "android.view.ViewGroup",
+                        "android.content.BroadcastReceiver",
+                        "net.osmand.plus.activities.ActivityResultListener",
+
+                        // OsmAnd map layer base classes
+                        "net.osmand.plus.views.layers.base.OsmandMapLayer",
+                        "net.osmand.plus.views.layers.base.BaseRouteLayer",
+                        "net.osmand.plus.views.layers.base.BaseMapLayer",
+                        "android.widget.**",
+                        "androidx.fragment.**",
+                        "android.os.Parcel",
+                        "android.os.Parcelable"
+                )
+            }
+        }
+    }
+}
+
+subprojects {
+    if (project.path != ':pagination') {
+        afterEvaluate {
+            def androidPlugins = [
+                    'com.android.library',
+                    'com.android.application',
+                    'org.jetbrains.kotlin.jvm',
+                    'java-library',
+                    'java'
+            ]
+            if (androidPlugins.any { pluginManager.hasPlugin(it) }) {
+                apply plugin: 'org.jetbrains.kotlinx.kover'
+            }
+        }
+    }
+}

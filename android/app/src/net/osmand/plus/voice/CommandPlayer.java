@@ -65,7 +65,7 @@ public abstract class CommandPlayer {
 	                                                @NonNull ApplicationMode appMode,
 	                                                @NonNull String voiceProvider) throws CommandPlayerException {
 
-		File voicesDir = app.getAppPath(IndexConstants.VOICE_INDEX_DIR);
+		File voicesDir = app.getLocalAppPath(IndexConstants.VOICE_INDEX_DIR);
 		File voiceProviderDir = new File(voicesDir, voiceProvider);
 		if (!voiceProviderDir.exists()) {
 			throw new CommandPlayerException(app.getString(R.string.voice_data_unavailable));

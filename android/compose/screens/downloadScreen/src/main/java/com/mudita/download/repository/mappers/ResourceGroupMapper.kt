@@ -1,5 +1,6 @@
 package com.mudita.download.repository.mappers
 
+import com.mudita.download.exception.UnknownRegionException
 import com.mudita.download.repository.models.DownloadItem
 import com.mudita.download.repository.models.Resource
 import com.mudita.download.repository.models.ResourceGroup
@@ -33,8 +34,6 @@ private val continents = listOf(
     SOUTH_AMERICA_REGION_ID
 )
 
-private const val UNKNOWN_MAP_NAME = "Unknown"
-
 fun List<MapResponseType>.createResource(osmandRegions: OsmandRegions): ResourceGroup {
     val groups = mutableListOf<ResourceGroup>()
     val items = mutableListOf<DownloadItem>()
@@ -45,6 +44,7 @@ fun List<MapResponseType>.createResource(osmandRegions: OsmandRegions): Resource
         }
     }
     val resourceGroup = ResourceGroup(
+        id = "world",
         name = "World",
         groups = groups.sortedWith(Resource.NameComparator),
         individualDownloadItems = items
@@ -53,17 +53,20 @@ fun List<MapResponseType>.createResource(osmandRegions: OsmandRegions): Resource
 }
 
 private fun MapResponseType.MapDto.toDownloadItem(osmandRegions: OsmandRegions): DownloadItem {
-    val regionData: WorldRegion? = osmandRegions.getRegionData(this.name)
-    val regionName  = regionData?.localeName ?: UNKNOWN_MAP_NAME
-    val parentName = regionData?.superregion?.localeName ?: UNKNOWN_MAP_NAME
+    val regionData: WorldRegion? = osmandRegions.getRegionData(regionId)
+    val regionName  = regionData?.localeName ?: throw UnknownRegionException()
+    val parentId = regionData.superregion?.regionFullName ?: throw UnknownRegionException()
+    val parentName = regionData.superregion?.localeName ?: throw UnknownRegionException()
 
     val item = DownloadItem(
+        id = regionId,
         name = regionName,
         description = size,
         fileName = fileName,
         size = size,
         targetSize = targetSize,
         timestamp = dateTimeToMillis(timestamp),
+        parentId = parentId,
         parentName = parentName,
     )
     return item
@@ -71,35 +74,47 @@ private fun MapResponseType.MapDto.toDownloadItem(osmandRegions: OsmandRegions):
 
 private fun MapResponseType.RegionDto.toResourceGroup(
     osmandRegions: OsmandRegions,
-    parents: List<String> = emptyList()
+    parents: List<String> = emptyList(),
+    parentIds: List<String> = emptyList(),
 ): ResourceGroup {
-    val regionName = getRegionGroupName(osmandRegions, this.name)
+    val regionName = getRegionGroupName(osmandRegions, regionId)
     val regs = this.regions
     val groups = mutableListOf<ResourceGroup>()
     val items = mutableListOf<DownloadItem>()
     val finalParents = mutableListOf<String>()
     finalParents.addAll(parents)
     finalParents.add(regionName)
+    val finalParentIds = mutableListOf<String>()
+    finalParentIds.addAll(parentIds)
+    finalParentIds.add(regionId)
     regs.forEach {
         when (it) {
             is MapResponseType.MapDto -> items.add(it.toDownloadItem(osmandRegions))
-            is MapResponseType.RegionDto -> groups.add(it.toResourceGroup(osmandRegions, finalParents))
+            is MapResponseType.RegionDto -> groups.add(it.toResourceGroup(osmandRegions, finalParents, finalParentIds))
         }
     }
 
     val groupDownloadItem = if (fileName != null && size != null && targetSize != null) {
+        val regionData = osmandRegions.getRegionData(regionId)
+        val parentId = regionData?.superregion?.regionFullName ?: throw UnknownRegionException()
+        val parentName = regionData.superregion?.localeName ?: throw UnknownRegionException()
         DownloadItem(
+            id = regionId,
             name = regionName,
             description = size.orEmpty(),
             fileName = fileName.orEmpty(),
             size = size.orEmpty(),
             targetSize = targetSize.orEmpty(),
             timestamp = dateTimeToMillis(timestamp),
-            parentName = osmandRegions.getRegionData(name)?.superregion?.localeName ?: UNKNOWN_MAP_NAME
+            parentId = parentId,
+            parentName = parentName
         ).also {
             // Portugal is an exception, because its regions (individualDownloadItems: Azores and Madeira) do not cover all of Portugal
-            if (name == PORTUGAL_REGION_ID) {
-                items.add(0, it)
+            if (regionId == PORTUGAL_REGION_ID) {
+                val portugalMainlandRegion = it.copy(
+                    id = "$regionId-mainland"
+                )
+                items.add(0, portugalMainlandRegion)
             }
         }
     } else {
@@ -107,11 +122,13 @@ private fun MapResponseType.RegionDto.toResourceGroup(
     }
 
     val group = ResourceGroup(
+        id = regionId,
         name = regionName,
         groups = groups,
         individualDownloadItems = items,
         groupDownloadItem = groupDownloadItem,
-        parents = parents
+        parents = parents,
+        parentIds = parentIds,
     )
     return group
 }
@@ -119,10 +136,13 @@ private fun MapResponseType.RegionDto.toResourceGroup(
 private fun getRegionGroupName(osmandRegions: OsmandRegions, fullName: String): String {
     if (fullName in continents) {
         // Continents names are taken from strings.xml file and are available in osmandRegions.worldRegion in regionName
-        return osmandRegions.worldRegion.subregions?.firstOrNull { it.regionFullName == fullName }?.regionName ?: UNKNOWN_MAP_NAME
+        return osmandRegions.worldRegion.subregions
+            ?.firstOrNull { it.regionFullName == fullName }
+            ?.regionName
+            ?: throw UnknownRegionException()
     }
 
-    return (osmandRegions.getRegionData(fullName)?.localeName ?: UNKNOWN_MAP_NAME)
+    return osmandRegions.getRegionData(fullName)?.localeName ?: throw UnknownRegionException()
 }
 
 private fun dateTimeToMillis(dateTimeString: String?): Long? {

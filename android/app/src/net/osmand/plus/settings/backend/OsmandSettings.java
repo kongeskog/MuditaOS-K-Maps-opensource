@@ -935,8 +935,10 @@ public class OsmandSettings {
 	}.makeProfile().cache();
 
 	// cache of metrics constants as they are used very often
+	public static final String DEFAULT_METRIC_SYSTEM = "default_metric_system";
+
 	public final EnumStringPreference<MetricsConstants> METRIC_SYSTEM = (EnumStringPreference<MetricsConstants>) new EnumStringPreference<MetricsConstants>(this,
-			"default_metric_system", MetricsConstants.KILOMETERS_AND_METERS, MetricsConstants.values()) {
+			DEFAULT_METRIC_SYSTEM, MetricsConstants.KILOMETERS_AND_METERS, MetricsConstants.values()) {
 
 		public MetricsConstants getDefaultValue() {
 			return DRIVING_REGION.get().defMetrics;

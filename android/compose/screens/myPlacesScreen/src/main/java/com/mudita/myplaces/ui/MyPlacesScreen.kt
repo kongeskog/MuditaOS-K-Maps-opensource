@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -41,6 +42,7 @@ import com.mudita.kompakt.commonUi.util.extensions.conditional
 import com.mudita.map.common.components.EmptyView
 import com.mudita.map.common.components.NoResultsView
 import com.mudita.map.common.model.MyPlaceItem
+import com.mudita.map.common.ui.window.HideStatusBarEffect
 import com.mudita.map.myplaces.R
 import com.mudita.map.common.R as commonR
 
@@ -51,6 +53,8 @@ fun MyPlacesScreen(
     onItemClicked: (MyPlaceItem) -> Unit,
     onBackClicked: () -> Unit = {},
 ) {
+    HideStatusBarEffect(enabled = false)
+
     val state by viewModel.state.collectAsState()
 
     LaunchedEffect(key1 = "my_places_init") {
@@ -58,7 +62,9 @@ fun MyPlacesScreen(
     }
 
     Column(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
         verticalArrangement = Arrangement.Top,
     ) {
         Row(
@@ -71,11 +77,12 @@ fun MyPlacesScreen(
                 modifier = Modifier
                     .wrapContentSize()
                     .padding(start = 8.dp),
-                commonR.drawable.ic_arrow_left_black
-            ) {
-                if (state.isSearchActive) viewModel.onSearchDeactivate()
-                else onBackClicked()
-            }
+                iconResId = commonR.drawable.ic_arrow_left_black,
+                onClick = {
+                    if (state.isSearchActive) viewModel.onSearchDeactivate()
+                    else onBackClicked()
+                }
+            )
 
             if (state.isSearchActive) SearchView { viewModel.onSearchTextChanged(it) }
             else TitleView { viewModel.onSearchActivate() }
@@ -146,10 +153,9 @@ private fun TitleView(onSearchClicked: () -> Unit) {
             modifier = Modifier
                 .wrapContentSize()
                 .padding(end = 6.dp),
-            commonR.drawable.icon_search
-        ) {
-            onSearchClicked.invoke()
-        }
+            iconResId = commonR.drawable.icon_search,
+            onClick = onSearchClicked
+        )
     }
 }
 
@@ -182,11 +188,12 @@ private fun SearchView(onSearchTextChanged: (String) -> Unit) {
         trailingIcon = {
             if (searchState.text.isNotEmpty()) KompaktIconButton(
                 modifier = Modifier.wrapContentSize(),
-                commonR.drawable.ic_cancel_small
-            ) {
-                searchState = TextFieldValue()
-                onSearchTextChanged("")
-            }
+                iconResId = commonR.drawable.ic_cancel_small,
+                onClick = {
+                    searchState = TextFieldValue()
+                    onSearchTextChanged("")
+                }
+            )
         }
     )
 }

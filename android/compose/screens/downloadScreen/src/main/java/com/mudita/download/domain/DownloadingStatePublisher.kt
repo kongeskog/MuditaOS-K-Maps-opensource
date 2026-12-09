@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.update
 
@@ -34,6 +35,9 @@ class DownloadingStatePublisher @Inject constructor() {
             extraBufferCapacity = 1,
             onBufferOverflow = BufferOverflow.DROP_OLDEST,
         )
+
+    val hasIncompleteDownload: Flow<Boolean> = downloadingState
+        .map { states -> states.values.any { it != DownloadingState.Default } }
 
     val getDownloadingStateUseCase = object : GetDownloadingStateUseCase {
         override fun invoke(): StateFlow<Map<String, DownloadingState>> = downloadingState
@@ -94,8 +98,8 @@ class DownloadingStatePublisher @Inject constructor() {
             remove(downloadable.id)
             when (downloadable) {
                 is DownloadItem -> {
-                    if (keys.none { (it as String).startsWith(downloadable.parentNameTag) }) {
-                        remove(downloadable.parentName)
+                    if (keys.none { it.startsWith(downloadable.parentId) }) {
+                        remove(downloadable.parentId)
                     }
                 }
                 is DownloadRegions -> downloadable.regions.forEach { item -> remove(item.id) }

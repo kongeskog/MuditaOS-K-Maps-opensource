@@ -1,8 +1,8 @@
 buildscript {
     ext {
-        compile_sdk                                         = 34
-        min_sdk                                             = 31
-        target_sdk                                          = 34
+        compile_sdk                                         = libs.versions.androidCompileSdk.get().toInteger()
+        min_sdk                                             = libs.versions.androidMinSdk.get().toInteger()
+        target_sdk                                          = libs.versions.androidCompileSdk.get().toInteger()
     }
 
     repositories {
@@ -12,6 +12,13 @@ buildscript {
         maven {
             url 'https://developer.huawei.com/repo/'
         }
+        maven {
+            url project.ext.muditaRepoUrl
+            credentials {
+                username = project.ext.muditaUsername
+                password = project.ext.muditaPassword
+            }
+        }
     }
 
     dependencies {
@@ -20,7 +27,7 @@ buildscript {
         classpath libs.buildInfoExtractorGradle
         classpath libs.junitJupiterGradlePlugin
         classpath libs.hiltAndroidGradlePlugin
-        classpath libs.licenseeGradlePlugin
+        classpath libs.sentry.plugins
     }
 }
 
@@ -33,15 +40,11 @@ plugins {
     alias libs.plugins.kotlinSerialization apply false
     alias libs.plugins.kotlinComposeCompiler apply false
     alias libs.plugins.about.libraries apply false
+    alias(libs.plugins.google.ksp) apply false
+    alias(libs.plugins.kover) apply false
 }
 
-def licenseeSupportedPlugins = [
-        "java-library",
-        "java",
-        "com.android.application",
-        "com.android.library",
-        "org.jetbrains.kotlin.jvm",
-]
+apply from: "$rootDir/gradle/build.kover.gradle"
 
 allprojects {
     group "net.osmand"
@@ -66,20 +69,6 @@ allprojects {
             credentials {
                 username = muditaRepoUsername?.toString()
                 password = muditaRepoPassword?.toString()
-            }
-        }
-    }
-    afterEvaluate {
-        if (licenseeSupportedPlugins.any { pluginManager.hasPlugin(it) }) {
-            it.pluginManager.apply("app.cash.licensee")
-            it.licensee {
-                allow("Apache-2.0")
-                allowUrl("http://www.debian.org/misc/bsd.license")
-                allowUrl("http://json.org/license.html")
-                allowUrl("http://www.mozilla.org/MPL/2.0/index.txt")
-                ignoreDependencies("com.mudita")
-                ignoreDependencies("net.sf.kxml") // BSD, CC0 1.0, Public licenses, as per https://mvnrepository.com/artifact/net.sf.kxml/kxml2
-                ignoreDependencies("com.google.openlocationcode") // Apache-2.0, as per https://github.com/google/open-location-code?tab=Apache-2.0-1-ov-file
             }
         }
     }

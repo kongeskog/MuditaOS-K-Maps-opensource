@@ -269,7 +269,7 @@ class OsmandMapTileView(val context: Context, w: Int, h: Int) :
 
     fun getSecondaryFPS(): Float = additional.secondaryFPS
 
-    fun backToLocation(zoom: Int = 15) {
+    fun backToLocation(zoom: Int) {
         application?.mapViewTrackingUtilities?.backToLocationImpl(zoom)
     }
 

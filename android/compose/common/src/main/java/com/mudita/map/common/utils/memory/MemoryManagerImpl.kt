@@ -18,15 +18,13 @@ class MemoryManagerImpl @Inject constructor(
         (getAvailableMemorySize() - getStorageSafetyBuffer()) > fileSizeInMegabytes
 
     private fun getAvailableMemorySize(): Double {
-        val path: File = getDataPath()
-        val stat = StatFs(path.path)
-        val availableMemory: Double = stat.availableBytes / SIZE_OF_MB
-        return availableMemory
+        val stat = getStatFs() ?: return 0.0
+
+        return stat.availableBytes / SIZE_OF_MB
     }
 
     private fun getStorageSafetyBuffer(): Double {
-        val path: File = getDataPath()
-        val stat = StatFs(path.path)
+        val stat = getStatFs() ?: return 0.0
 
         return if (storageType.get() == StorageType.PHONE) {
             (stat.totalBytes / SIZE_OF_MB) * INTERNAL_STORAGE_SAFETY_BUFFER_PERCENT
@@ -34,6 +32,15 @@ class MemoryManagerImpl @Inject constructor(
             0.0
         }
     }
+
+    private fun getStatFs(): StatFs? = runCatching {
+        val path = getDataPath()
+        if (path.exists()) {
+            StatFs(path.path)
+        } else {
+            null
+        }
+    }.getOrNull()
 
     private fun getDataPath(): File = File(storageFolder.get())
 

@@ -2,6 +2,7 @@ package net.osmand.plus.views.layers
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PointF
 import android.graphics.PorterDuff
@@ -58,6 +59,7 @@ open class PointLocationLayer(context: Context) : OsmandMapLayer(context), OsmAn
     private val locationProvider: OsmAndLocationProvider? = application.locationProvider
     private val mapViewTrackingUtilities = application.mapViewTrackingUtilities
     private val settings = application.settings
+    private val accuracyCircleAreaColor = ColorUtilities.getColorWithAlpha(ACCURACY_CIRCLE_BORDER_COLOR, 0.1f)
     private var nm = false
     private var locationOutdated = false
     private var prevLocation: Location? = null
@@ -126,7 +128,7 @@ open class PointLocationLayer(context: Context) : OsmandMapLayer(context), OsmAn
         area = Paint()
         aroundArea = Paint()
         aroundArea?.style = Paint.Style.STROKE
-        aroundArea?.strokeWidth = 1f
+        aroundArea?.strokeWidth = 2f
         aroundArea?.isAntiAlias = true
     }
 
@@ -378,9 +380,14 @@ open class PointLocationLayer(context: Context) : OsmandMapLayer(context), OsmAn
             locationX = box.getPixXFromLonNoRot(lastKnownLocation.longitude)
             locationY = box.getPixYFromLatNoRot(lastKnownLocation.latitude)
         }
+
         val dist = box.getDistance(0, box.pixHeight / 2, box.pixWidth, box.pixHeight / 2)
         val radius = (box.pixWidth.toDouble() / dist * lastKnownLocation.accuracy).toInt()
-        if (radius > RADIUS * box.density) {
+        val shouldShowAccuracyRadius = radius > RADIUS * box.density &&
+                lastKnownLocation.accuracy >= MINIMUM_SHOW_LOCATION_ACCURACY_RADIUS &&
+                !isUseRouting
+
+        if (shouldShowAccuracyRadius) {
             val allowedRad = min(box.pixWidth / 2, box.pixHeight / 2)
             area?.let {
                 canvas.drawCircle(
@@ -541,8 +548,8 @@ open class PointLocationLayer(context: Context) : OsmandMapLayer(context), OsmAn
             if (!hasMapRenderer()) {
                 headingPaint?.colorFilter =
                     PorterDuffColorFilter(profileColor, PorterDuff.Mode.SRC_IN)
-                area?.color = ColorUtilities.getColorWithAlpha(profileColor, 0.16f)
-                aroundArea?.color = profileColor
+                area?.color = accuracyCircleAreaColor
+                aroundArea?.color = ACCURACY_CIRCLE_BORDER_COLOR
             }
             markersInvalidated = true
         }
@@ -625,5 +632,7 @@ open class PointLocationLayer(context: Context) : OsmandMapLayer(context), OsmAn
         protected const val MIN_ZOOM = 3
         protected const val RADIUS = 7
         private const val MARKER_ID_MY_LOCATION = 1
+        private const val MINIMUM_SHOW_LOCATION_ACCURACY_RADIUS = 5
+        private const val ACCURACY_CIRCLE_BORDER_COLOR = Color.BLACK
     }
 }

@@ -13,17 +13,34 @@ import com.mudita.download.repository.models.Downloadable
 import com.mudita.download.repository.models.LocalIndex
 import com.mudita.download.repository.models.MapFile
 import com.mudita.download.repository.models.ResourceGroup
+import com.mudita.download.repository.models.containsById
 import com.mudita.download.repository.models.getDownloadQueue
 import com.mudita.download.repository.models.getDownloadedSize
 import com.mudita.download.repository.models.getFullDownloadSize
 import com.mudita.download.repository.utils.DownloadManager
 import com.mudita.map.common.download.DownloadingState
+import com.mudita.map.common.region.GetRegionsIndexedEvents
 import com.mudita.map.common.utils.memory.MemoryManager
+import com.mudita.map.common.utils.network.DownloadsNetworkStatus
 import com.mudita.map.common.utils.network.NetworkManager
-import com.mudita.map.common.utils.network.NetworkType
 import com.mudita.maps.data.api.DownloadApiService
 import com.mudita.maps.data.api.Resource
+import com.mudita.maps.data.api.dtos.MapResponseType
+import com.mudita.maps.data.api.map
 import com.mudita.maps.data.db.dao.DownloadsDao
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withContext
+import net.osmand.IndexConstants
+import net.osmand.map.OsmandRegions
+import okhttp3.internal.http2.StreamResetException
+import retrofit2.HttpException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -34,16 +51,6 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.withContext
-import net.osmand.IndexConstants
-import retrofit2.HttpException
 
 @Singleton
 class DownloadRepositoryImpl @Inject constructor(
@@ -52,14 +59,23 @@ class DownloadRepositoryImpl @Inject constructor(
     private val networkManager: NetworkManager,
     private val memoryManager: MemoryManager,
     private val downloadingStatePublisher: DownloadingStatePublisher,
+    private val getRegionsIndexedEvents: GetRegionsIndexedEvents,
+    private val osmandRegions: OsmandRegions
 ) : DownloadRepository {
 
-    private val indexesList: MutableStateFlow<Resource<ResourceGroup>> =
-        MutableStateFlow(Resource.Loading())
+    private val rawIndexes = MutableStateFlow<Resource<List<MapResponseType>>>(Resource.Loading())
+
+    private val downloadedFiles = MutableStateFlow<Map<String, File>>(emptyMap())
 
     private val downloadsPaused = MutableStateFlow(false)
 
+    private val downloadsNetworkStatus = networkManager.downloadsNetworkStatus
+
     private val failedDownloadRegions = mutableListOf<DownloadRegions>()
+
+    // Initial value is based on observed data
+    // Corrected with EWMA (Exponentially Weighted Moving Average) after each file extracted
+    private var fileExtractionFactor: Double = 1.6
 
     override suspend fun getDownloadsQueue() = runCatching {
         withContext(Dispatchers.IO) {
@@ -92,10 +108,10 @@ class DownloadRepositoryImpl @Inject constructor(
     }
 
     override fun getFailedDownloadRegions(downloadItem: DownloadItem): DownloadRegions? =
-        failedDownloadRegions.find { it.regions.contains(downloadItem) }
+        failedDownloadRegions.find { it.regions.containsById(downloadItem) }
 
     override fun clearFailedDownloadRegions(downloadRegions: DownloadRegions) {
-        failedDownloadRegions.remove(downloadRegions)
+        failedDownloadRegions.removeIf { it.id == downloadRegions.id }
     }
 
     override suspend fun deleteMap(map: MapFile) {
@@ -117,7 +133,7 @@ class DownloadRepositoryImpl @Inject constructor(
             emit(Resource.Loading())
             val downloadItemsQueue = map.getDownloadQueue()
             val fullSize = map.getFullDownloadSize()
-            var skipped = 0
+            var skipped = (map as? DownloadRegions)?.let { DownloadManager.skippedProvinces[it.id]?.size } ?: 0
             var filesDownloadProgress = map.getDownloadedSize()
             downloadItemsQueue.forEach {
                 downloadingStatePublisher.publishDownloadingState(it, DownloadingState.Queued)
@@ -141,14 +157,15 @@ class DownloadRepositoryImpl @Inject constructor(
                     val response = downloadApiService.downloadMap(downloadEntry.urlToDownload, "bytes=$skippedBytes-")
                     val totalBytes = response.contentLength() + skippedBytes
                     filesDownloadProgress += skippedBytes / totalBytes.toDouble() * file.getSizeAsMB()
+                    val fileDownloadStartTime = System.currentTimeMillis()
                     response.byteStream().use { inputStream ->
                         FileOutputStream(destinationFile, true).use { outputStream ->
-                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                            val buffer = ByteArray(DOWNLOAD_BUFFER_SIZE)
                             var progressBytes = 0L
                             var bytes = inputStream.read(buffer)
                             var currentProgress = 0.0
                             while (bytes >= 0 && !DownloadManager.downloadCanceled && !DownloadManager.downloadSkipped) {
-                                if (!checkInternetConnection()) break
+                                if (downloadsNetworkStatus.value != DownloadsNetworkStatus.Available) break
                                 awaitDownloadResumed()
                                 outputStream.write(buffer, 0, bytes)
                                 progressBytes += bytes
@@ -159,22 +176,22 @@ class DownloadRepositoryImpl @Inject constructor(
                                     currentProgress = progress
                                     filesDownloadProgress += currentProgress * file.getSizeAsMB() / 100
                                 }
-                                if (skipped < (DownloadManager.skippedProvinces[map]?.size ?: 0)) {
+                                if (skipped < (DownloadManager.skippedProvinces[map.id]?.size ?: 0)) {
+                                    filesDownloadProgress += DownloadManager.skippedProvinces[map.id]?.getOrNull(skipped)?.getSizeAsMB() ?: 0.0
                                     skipped++
-                                    filesDownloadProgress += DownloadManager.skippedProvinces[map]?.last()?.getSizeAsMB() ?: 0.0
                                 }
-                                emit(Resource.Loading(filesDownloadProgress / fullSize))
+                                emit(Resource.Loading(filesDownloadProgress / fullSize, extractionFactor = fileExtractionFactor))
                             }
                             if (DownloadManager.downloadSkipped) {
-                                if (DownloadManager.skippedProvinces[map] == null) DownloadManager.skippedProvinces[map] = mutableListOf()
-                                DownloadManager.skippedProvinces[map]?.add(file)
+                                if (DownloadManager.skippedProvinces[map.id] == null) DownloadManager.skippedProvinces[map.id] = mutableListOf()
+                                DownloadManager.skippedProvinces[map.id]?.add(file)
                                 skipped++
                                 filesDownloadProgress -= currentProgress * file.getSizeAsMB() / 100
                                 filesDownloadProgress += file.getSizeAsMB()
                             }
                         }
                     }
-                    if (!checkInternetConnection()) {
+                    if (downloadsNetworkStatus.value != DownloadsNetworkStatus.Available) {
                         throw UnknownHostException()
                     } else if (DownloadManager.downloadCanceled) {
                         deleteFromDownloadsDb(downloadEntry.urlToDownload)
@@ -186,30 +203,31 @@ class DownloadRepositoryImpl @Inject constructor(
                     } else {
                         if (downloadEntry.tempTargetFile.exists()) downloadEntry.tempTargetFile.delete()
                         emit(Resource.Loading(filesDownloadProgress / fullSize, true))
-                        val inputStream = destinationFile.inputStream()
-                        val zipIn = ZipInputStream(inputStream)
-                        var entry: ZipEntry?
-                        while (zipIn.nextEntry.also { entry = it } != null) {
-                            if (entry?.isDirectory == true || entry?.name?.endsWith(IndexConstants.GEN_LOG_EXT) == true) {
-                                continue
-                            }
-                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        val extractionStartTime = System.currentTimeMillis()
+                        ZipInputStream(destinationFile.inputStream().buffered(EXTRACTION_BUFFER_SIZE)).use { inputStream ->
+                            downloadEntry.tempTargetFile.outputStream().buffered(EXTRACTION_BUFFER_SIZE).use { outputStream ->
+                                var entry: ZipEntry?
+                                while (inputStream.nextEntry.also { entry = it } != null) {
+                                    if (entry?.isDirectory == true || entry?.name?.endsWith(IndexConstants.GEN_LOG_EXT) == true) {
+                                        continue
+                                    }
+                                    val buffer = ByteArray(EXTRACTION_BUFFER_SIZE)
 
-                            val targetFileOutputStream = downloadEntry.tempTargetFile.outputStream()
-                            var bytesRead: Int
-                            while (zipIn.read(buffer, 0, DEFAULT_BUFFER_SIZE)
-                                    .also { bytesRead = it } != -1
-                            ) {
-                                awaitDownloadResumed()
-                                if (skipped < (DownloadManager.skippedProvinces[map]?.size ?: 0)) {
-                                    skipped++
-                                    filesDownloadProgress += DownloadManager.skippedProvinces[map]?.last()?.getSizeAsMB() ?: 0.0
+                                    var bytesRead: Int
+                                    while (inputStream.read(buffer, 0, EXTRACTION_BUFFER_SIZE)
+                                            .also { bytesRead = it } != -1
+                                    ) {
+                                        awaitDownloadResumed()
+                                        if (skipped < (DownloadManager.skippedProvinces[map.id]?.size ?: 0)) {
+                                            filesDownloadProgress += DownloadManager.skippedProvinces[map.id]?.getOrNull(skipped)?.getSizeAsMB() ?: 0.0
+                                            skipped++
+                                        }
+                                        if (DownloadManager.downloadCanceled) break
+                                        outputStream.write(buffer, 0, bytesRead)
+                                    }
+                                    if (DownloadManager.downloadCanceled) break
                                 }
-                                if (DownloadManager.downloadCanceled) break
-                                targetFileOutputStream.write(buffer, 0, bytesRead)
                             }
-                            targetFileOutputStream.close()
-                            if (DownloadManager.downloadCanceled) break
                         }
                         if (DownloadManager.downloadCanceled) {
                             downloadEntry.tempTargetFile.delete()
@@ -220,13 +238,20 @@ class DownloadRepositoryImpl @Inject constructor(
                         downloadEntry.targetFile.delete()
                         downloadEntry.tempTargetFile.renameTo(downloadEntry.targetFile)
                         destinationFile.delete()
+                        val extractionMs = System.currentTimeMillis() - extractionStartTime
+                        val downloadMs = extractionStartTime - fileDownloadStartTime
+                        if (downloadMs > 0 && extractionMs > 0) {
+                            val fileFactor = (downloadMs + extractionMs).toDouble() / downloadMs
+                            fileExtractionFactor = fileExtractionFactor *
+                                    (1 - EXTRACTION_FACTOR_SMOOTHING) + fileFactor * EXTRACTION_FACTOR_SMOOTHING
+                        }
                         emit(Resource.Success(Unit))
                     }
                 } catch (throwable: Throwable) {
                     // Needed for handling an unavailable network connection.
                     DownloadManager.isDownloading.value = false
                     when (throwable) {
-                        is UnknownHostException, is SocketException, is SocketTimeoutException, is HttpException -> {
+                        is UnknownHostException, is SocketException, is SocketTimeoutException, is HttpException, is StreamResetException -> {
                             connectionError = true
                             emit(Resource.Error(throwable))
                         }
@@ -265,14 +290,22 @@ class DownloadRepositoryImpl @Inject constructor(
             }
             // Handles download completion and cancellation.
             DownloadManager.isDownloading.value = false
-            if (!connectionError && !failedDownloadRegions.contains(map)) {
-                DownloadManager.skippedProvinces[map]?.clear()
+            if (!connectionError && failedDownloadRegions.none { it.id == map.id }) {
+                DownloadManager.skippedProvinces[map.id]?.clear()
             }
         }
     }
 
+    override fun setDownloadedFiles(files: Map<String, File>) {
+        downloadedFiles.value = files
+    }
+
+    override fun observeLocalFiles(): Flow<Map<String, File>> = downloadedFiles
+
     private suspend fun awaitDownloadResumed() {
-        downloadsPaused.filter { !it }.first()
+        if (downloadsPaused.value) {
+            downloadsPaused.filter { !it }.first()
+        }
     }
 
     private fun onInsufficientMemory(downloadable: Downloadable) {
@@ -284,42 +317,67 @@ class DownloadRepositoryImpl @Inject constructor(
         }
     }
 
-    private suspend fun getResourceGroups(): Resource<ResourceGroup> {
-        val response = downloadApiService.getIndexesList()
-        return if (response.isSuccessful) {
-            response.body()?.let { maps ->
-                val resourceGroup = maps.createResource(DownloadManager.appRegions)
-                Resource.Success(resourceGroup)
-            } ?: Resource.Error(IOException("Invalid body"))
-        } else {
-            Resource.Error(Exception(response.errorBody()?.charStream()?.readText()))
+    override fun getIndexesList(): Flow<Resource<ResourceGroup>> = flow {
+        val isCurrentResourceSuccess = rawIndexes.value is Resource.Success
+        if (isCurrentResourceSuccess) {
+            // ensure indexes loaded
+            getRegionsIndexedEvents().first()
+            val cached = rawIndexes.value
+                .mapToGroups(osmandRegions)
+                .withDownloadedState(downloadedFiles.value)
+            emit(cached)
         }
+
+        val indexes = fetchIndexes()
+        if (!isCurrentResourceSuccess || indexes is Resource.Success) {
+            rawIndexes.value = indexes
+        }
+
+        val changes = rawIndexes
+            .combine(getRegionsIndexedEvents()) { raw, _ ->
+                raw.mapToGroups(osmandRegions)
+            }
+            .combine(downloadedFiles) { group, files ->
+                group.withDownloadedState(files)
+            }
+        emitAll(changes)
     }
 
-    override fun getIndexesList(): Flow<Resource<ResourceGroup>> = flow {
-        val isCurrentResourceSuccess = indexesList.value is Resource.Success
-        if (isCurrentResourceSuccess) emit(indexesList.value)
-        val resourceGroups = try {
-            getResourceGroups()
-        } catch (e: Exception) {
-            Resource.Error<ResourceGroup>(e).also { if (!isCurrentResourceSuccess) emit(it) }
+    private suspend fun fetchIndexes(): Resource<List<MapResponseType>> = runCatching {
+        val response = downloadApiService.getIndexesList()
+        if (response.isSuccessful) {
+            response.body() ?: throw IOException("Invalid body")
+        } else {
+            throw Exception(response.errorBody()?.charStream()?.readText())
         }
-        if (resourceGroups is Resource.Success || !isCurrentResourceSuccess) {
-            indexesList.value = resourceGroups
-        }
-        emitAll(indexesList)
-    }
+    }.fold(
+        onSuccess = { Resource.Success(it) },
+        onFailure = { Resource.Error(it) }
+    )
+
+
+    private fun Resource<List<MapResponseType>>.mapToGroups(regions: OsmandRegions): Resource<ResourceGroup> =
+        map { it.createResource(regions) }
+
+    private fun Resource<ResourceGroup>.withDownloadedState(downloadedFiles: Map<String, File>): Resource<ResourceGroup> =
+        map { it.copyWithDownloadedState(downloadedFiles) }
+
+    private fun ResourceGroup.copyWithDownloadedState(
+        downloadedFiles: Map<String, File>
+    ): ResourceGroup = copy(
+        individualDownloadItems = individualDownloadItems.map { item ->
+            item.copy(downloaded = downloadedFiles.containsKey(item.getBasename()))
+        },
+        groupDownloadItem = groupDownloadItem?.copy(
+            downloaded = downloadedFiles.containsKey(groupDownloadItem.getBasename())
+        ),
+        groups = groups.map { it.copyWithDownloadedState(downloadedFiles) },
+    )
 
     override suspend fun removeDownloadEntry(downloadItem: DownloadItem) {
         val downloadEntry = createDownloadEntry(item = downloadItem)
         downloadEntry.targetFile.delete()
         downloadEntry.fileToDownload.delete()
-    }
-
-    private fun checkInternetConnection(): Boolean = when {
-        !networkManager.isNetworkReachable(NetworkType.WI_FI_ONLY) -> false
-        !networkManager.isNetworkReachable(NetworkType.ALL) -> false
-        else -> true
     }
 
     private fun createDownloadEntry(item: DownloadItem): DownloadEntry {
@@ -347,5 +405,8 @@ class DownloadRepositoryImpl @Inject constructor(
 
     companion object {
         private const val NOT_ENOUGH_SPACE_CODE = "ENOSPC"
+        private const val DOWNLOAD_BUFFER_SIZE = 256 * 1024
+        private const val EXTRACTION_BUFFER_SIZE = 32 * 1024
+        private const val EXTRACTION_FACTOR_SMOOTHING = 0.3
     }
 }

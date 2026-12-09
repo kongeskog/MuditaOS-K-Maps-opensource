@@ -3,6 +3,7 @@ package net.osmand.plus.search;
 import static net.osmand.osm.MapPoiTypes.OSM_WIKI_CATEGORY;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import com.mudita.maps.R;
 
@@ -56,6 +57,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 
 public class QuickSearchHelper implements ResourceListener {
 
@@ -679,11 +681,11 @@ public class QuickSearchHelper implements ResourceListener {
 	}
 
 	@Override
-	public void onMapsIndexed() {
+	public void onMapsIndexed(@NonNull Set<String> changedFileNames) {
 		mapsIndexed = true;
 	}
 
 	@Override
-	public void onMapClosed(String fileName) {
+	public void onMapClosed(String fileName, @Nullable QuadRect fileBounds) {
 	}
 }

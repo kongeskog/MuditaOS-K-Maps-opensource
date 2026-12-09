@@ -1,6 +1,5 @@
 package com.mudita.map.ui.buttons
 
-import com.mudita.maps.frontitude.R as frontitudeR
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +14,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.mudita.map.common.R
 import com.mudita.map.common.ui.mapButtonsScreenPadding
+import com.mudita.maps.frontitude.R as frontitudeR
 
 @Composable
 fun MapButtons(
@@ -25,6 +25,7 @@ fun MapButtons(
     onZoomInClick: () -> Unit = {},
     onZoomOutClick: () -> Unit = {},
     isNotInNavigationMode: Boolean = true,
+    showMenuBadge: Boolean = false,
 ) {
     Box(
         modifier = modifier
@@ -35,6 +36,7 @@ fun MapButtons(
             MapButton(
                 modifier = Modifier.align(Alignment.TopStart),
                 drawableRes = R.drawable.icon_hamburger,
+                showBadge = showMenuBadge,
                 buttonClick = onMenuClick
             )
             MapButton(
@@ -127,13 +129,13 @@ fun MyLocationButton(modifier: Modifier = Modifier, buttonClick: () -> Unit = {}
 )
 
 @Composable
-@Preview
+@Preview(showBackground = true)
 fun MapButtonsPreview() {
     MapButtons()
 }
 
 @Composable
-@Preview
+@Preview(showBackground = true)
 fun PickLocationMapButtonsPreview() {
     Column {
         PickLocationMapButtons(modifier = Modifier.weight(1f))
@@ -141,7 +143,7 @@ fun PickLocationMapButtonsPreview() {
 }
 
 @Composable
-@Preview
+@Preview(showBackground = true)
 fun CenterNavigationMapButtonPreview() {
     CenterNavigationMapButton()
 }

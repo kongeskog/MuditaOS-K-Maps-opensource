@@ -6,13 +6,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import com.mudita.map.common.sharedPrefs.SDCardPreferencesManager
 import com.mudita.map.common.sharedPrefs.SDCardPreferencesManagerImpl
-import java.io.File
 import kotlinx.coroutines.runBlocking
 import net.osmand.IProgress
 import net.osmand.plus.OsmandApplication
-import net.osmand.plus.resources.ResourceManager
 import net.osmand.plus.settings.datastorage.DataStorageHelper
 import net.osmand.plus.utils.FileUtils
+import java.io.File
 
 class SDCardBroadcastReceiver(private val storageHelper: DataStorageHelper) : BroadcastReceiver() {
 
@@ -24,19 +23,19 @@ class SDCardBroadcastReceiver(private val storageHelper: DataStorageHelper) : Br
         val resourceManager = checkNotNull(app.resourceManager)
         if (intent.action != null && intent.action == UNMOUNTED || intent.action == EJECT || intent.action == BAD_REMOVAL || intent.action == REMOVE) {
             setPhoneStorageAsDefault(storageHelper, app)
-            updateSDCardEnabled(false, resourceManager)
+            updateSDCardEnabled(false)
         } else if (intent.action != null && intent.action == MOUNTED) {
-            updateSDCardEnabled(true, resourceManager)
+            updateSDCardEnabled(true)
+            resourceManager.reindexSDCardFilesAsync(IProgress.EMPTY_PROGRESS, null)
         }
     }
 
-    private fun updateSDCardEnabled(value: Boolean, resourceManager: ResourceManager) = runBlocking {
+    private fun updateSDCardEnabled(value: Boolean) = runBlocking {
         storageHelper.updateStorageItems()
         sdCardPreferencesManager.updateSDCardEnabled(value)
-        resourceManager.reloadIndexesAsync(IProgress.EMPTY_PROGRESS, null)
     }
 
-    private fun setPhoneStorageAsDefault(storageHelper: DataStorageHelper, app: OsmandApplication){
+    private fun setPhoneStorageAsDefault(storageHelper: DataStorageHelper, app: OsmandApplication) {
         val externalStorageItems = storageHelper.storageItems.filter { it.type == 1 }
         val phoneStorageItem = externalStorageItems.firstOrNull()
         phoneStorageItem?.let {
@@ -46,7 +45,6 @@ class SDCardBroadcastReceiver(private val storageHelper: DataStorageHelper) : Br
             val wr = FileUtils.isWritable(newDirectoryFile)
             if (wr) {
                 app.setExternalStorageDirectory(type, newDirectory)
-                app.resourceManager?.reloadIndexesAsync(IProgress.EMPTY_PROGRESS, null)
             }
         }
     }

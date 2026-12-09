@@ -282,7 +282,7 @@ dependencies {
     implementation libs.appcompat
     implementation libs.material
     implementation libs.preference
-    implementation fileTree(include: ['gnu-trove-osmand.jar', 'icu4j-49_1_patched.jar', 'antpluginlib.aar'], dir: 'libs')
+    implementation fileTree(include: ['antpluginlib.aar'], dir: 'libs')
 
     implementation libs.commonsLogging
     implementation libs.commonsCodec

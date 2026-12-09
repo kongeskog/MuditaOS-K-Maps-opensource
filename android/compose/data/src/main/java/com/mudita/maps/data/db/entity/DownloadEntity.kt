@@ -6,8 +6,10 @@ import androidx.room.PrimaryKey
 
 @Entity(tableName = "downloads")
 data class DownloadEntity (
-
     @PrimaryKey
+    @ColumnInfo(name = "id")
+    val id: String,
+
     @ColumnInfo(name = "filename")
     val filename: String,
 
@@ -22,6 +24,9 @@ data class DownloadEntity (
 
     @ColumnInfo(name = "target_size")
     val targetSize: String,
+
+    @ColumnInfo(name = "parentId")
+    val parentId: String,
 
     @ColumnInfo(name = "parent")
     val parentName: String,

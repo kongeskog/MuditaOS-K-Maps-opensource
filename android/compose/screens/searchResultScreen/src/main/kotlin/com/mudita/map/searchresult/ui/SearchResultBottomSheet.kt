@@ -1,53 +1,38 @@
 package com.mudita.map.searchresult.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.mudita.download.repository.models.DownloadItem
 import com.mudita.download.service.bindDownloadService
 import com.mudita.download.ui.DownloadItemAction
+import com.mudita.download.ui.components.DownloadHeader
 import com.mudita.download.ui.components.DownloadItem
 import com.mudita.download.ui.dialogs.CancelDownloadDialog
 import com.mudita.download.ui.dialogs.ConnectionErrorDialog
 import com.mudita.download.ui.dialogs.MemoryErrorDialog
-import com.mudita.kompakt.commonUi.KompaktTypography500
-import com.mudita.kompakt.commonUi.KompaktTypography900
-import com.mudita.kompakt.commonUi.colorBlack
-import com.mudita.kompakt.commonUi.colorWhite
 import com.mudita.kompakt.commonUi.components.button.KompaktButtonAttributes
 import com.mudita.kompakt.commonUi.components.button.KompaktSecondaryButton
 import com.mudita.map.common.BuildConfig
 import com.mudita.map.common.R.drawable
+import com.mudita.map.common.components.MapBottomSheet
 import com.mudita.map.common.components.ErrorBottomSheet
 import com.mudita.map.common.download.DownloadProgress
 import com.mudita.map.common.download.DownloadingState
 import com.mudita.map.common.model.MyPlaceItem
 import com.mudita.map.common.model.SearchItem
 import com.mudita.map.common.model.SearchItemType
-import com.mudita.map.common.ui.dividerThicknessMedium
 import com.mudita.map.common.utils.firstNotNull
 import com.mudita.maps.frontitude.R.string
-import com.mudita.myplaces.repository.mapper.toMyPlaceItem
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import net.osmand.data.LatLon
@@ -60,6 +45,7 @@ fun SearchResultBottomSheet(
     onSaveMyPlace: (MyPlaceItem) -> Unit,
     onDeleteMyPlace: (MyPlaceItem) -> Unit,
     onNavigateClick: () -> Unit,
+    onCloseClick: () -> Unit,
 ) {
     val viewModel: SearchResultViewModel = hiltViewModel()
     viewModel.loadSearchItem(item)
@@ -79,6 +65,7 @@ fun SearchResultBottomSheet(
             onSaveMyPlace = onSaveMyPlace,
             onDeleteMyPlace = onDeleteMyPlace,
             onNavigateClick = onNavigateClick,
+            onCloseClick = onCloseClick,
         )
 
         when {
@@ -107,7 +94,7 @@ fun SearchResultBottomSheet(
                                 .tryResumeDownload(downloadItemAction.item)
                         }
                     },
-                    onCancelDownloadClick = {
+                    onCancelClick = {
                         viewModel.cancelDownload()
                         coroutineScope.launch {
                             downloadService.firstNotNull().cancelDownload(downloadItemAction.item)
@@ -144,7 +131,7 @@ fun SearchResultBottomSheet(
                     modifier = Modifier.align(Alignment.BottomCenter),
                     title = stringResource(errorType.titleRes),
                     desc = stringResource(errorType.descriptionRes),
-                    onCancelClick = { viewModel.dismissError() },
+                    onCloseClick = { viewModel.dismissError() },
                 )
         }
     }
@@ -160,54 +147,32 @@ fun SearchResultBottomSheetContent(
     onSaveMyPlace: (MyPlaceItem) -> Unit = {},
     onDeleteMyPlace: (MyPlaceItem) -> Unit = {},
     onNavigateClick: () -> Unit = {},
+    onCloseClick: () -> Unit = {},
 ) {
-    Column(
-        modifier = modifier
-            .background(colorWhite)
-            .padding(top = dividerThicknessMedium)
-            .clickable(enabled = false) { },
-    ) {
-        HorizontalDivider(thickness = dividerThicknessMedium, color = colorBlack)
-
-        Row(
-            modifier = Modifier
-                .wrapContentSize()
-                .padding(start = 12.dp, top = 13.dp, end = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.formattedTitle,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = KompaktTypography900.titleMedium,
-                )
-                Text(
-                    text = state.formattedDescription,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = KompaktTypography500.labelSmall,
-                )
-            }
-            if (!BuildConfig.IS_PREMIERE_VERSION) {
-                Icon(
-                    modifier = Modifier
-                        .clickable {
-                            if (myPlaceItem == null) {
-                                onSaveMyPlace(item.toMyPlaceItem())
-                            } else {
-                                onDeleteMyPlace(myPlaceItem)
-                            }
-                        },
-                    painter = painterResource(
-                        id = if (myPlaceItem != null) drawable.icon_star_filled
-                        else drawable.icon_star_outlined
-                    ),
-                    contentDescription = null,
-                )
-            }
-        }
+    MapBottomSheet(modifier = modifier) {
+        DownloadHeader(
+            title = item.formattedTitle,
+            subtitle = state.formattedDescription,
+            onCloseClick = onCloseClick,
+        )
+        // TODO Restore once saved location feature will be re-designed
+/*        if (!BuildConfig.IS_PREMIERE_VERSION) {
+            Icon(
+                modifier = Modifier
+                    .clickable {
+                        if (myPlaceItem == null) {
+                            onSaveMyPlace(item.toMyPlaceItem())
+                        } else {
+                            onDeleteMyPlace(myPlaceItem)
+                        }
+                    },
+                painter = painterResource(
+                    id = if (myPlaceItem != null) drawable.icon_star_filled
+                    else drawable.icon_star_outlined
+                ),
+                contentDescription = null,
+            )
+        }*/
 
         if (state.downloadItem != null) {
             if (state.downloadingState == DownloadingState.Default) {
@@ -247,12 +212,15 @@ fun SearchResultBottomSheetContent(
 }
 
 @Composable
-private fun NavigationSearchResultBottomSheetPreview(state: SearchResultState) {
+private fun NavigationSearchResultBottomSheetPreview(
+    state: SearchResultState,
+    localName: String = "Nowe ZOO",
+) {
     SearchResultBottomSheetContent(
         item = SearchItem(
             itemType = SearchItemType.POI,
             latLon = LatLon(0.0, 0.0),
-            localName = "Nowe ZOO"
+            localName = localName
         ),
         myPlaceItem = null,
         state = state,
@@ -273,11 +241,22 @@ private fun NavigationSearchResultBottomSheetPreview() {
 
 @Composable
 @Preview
+private fun NavigationSearchResultWithLongHeaderBottomSheetPreview() {
+    NavigationSearchResultBottomSheetPreview(
+        state = SearchResultState(
+            formattedDescription = "Zoo  im. Władysława Dąbrowskiego w Poznaniu | 260 km"
+        ),
+        localName = "Nowe ZOO im. Władysława Dąbrowskiego w Poznaniu"
+    )
+}
+
+@Composable
+@Preview
 fun NavigationSearchResultWithDownloadBottomSheetPreview() {
     NavigationSearchResultBottomSheetPreview(
         SearchResultState(
             formattedDescription = "Zoo | 260 km",
-            downloadItem = DownloadItem("", "", "", "", ""),
+            downloadItem = DownloadItem("id", "", "", "", "", ""),
             downloadingState = DownloadingState.Default,
             downloadProgress = DownloadProgress(50.0, 134.0)
         ),
@@ -290,7 +269,7 @@ fun NavigationSearchResultWithDownloadDownloadingBottomSheetPreview() {
     NavigationSearchResultBottomSheetPreview(
         SearchResultState(
             formattedDescription = "Zoo | 260 km",
-            downloadItem = DownloadItem("", "", "", "64 MB", ""),
+            downloadItem = DownloadItem("id", "", "", "", "64 MB", ""),
             downloadingState = DownloadingState.Downloading,
             downloadProgress = DownloadProgress(50.0, 134.0)
         ),
@@ -303,7 +282,7 @@ fun NavigationSearchResultWithDownloadErrorBottomSheetPreview() {
     NavigationSearchResultBottomSheetPreview(
         SearchResultState(
             formattedDescription = "Zoo | 260 km",
-            downloadItem = DownloadItem("", "", "", "64 MB", ""),
+            downloadItem = DownloadItem("id", "", "", "", "64 MB", ""),
             downloadingState = DownloadingState.ErrorState.MemoryNotEnough,
             downloadProgress = DownloadProgress(50.0, 20.0)
         ),

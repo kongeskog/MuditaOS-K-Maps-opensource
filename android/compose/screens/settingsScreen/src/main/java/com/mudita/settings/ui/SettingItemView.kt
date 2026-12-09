@@ -4,9 +4,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -162,7 +164,6 @@ private fun RadioGroup(
                     .padding(top = 8.dp)
             ) {
                 KompaktRadioButton(
-                    size = 28.dp,
                     isSwitchedOn = option.isChecked,
                     touchAreaPadding = 0.dp,
                     enabled = enabled,
@@ -215,11 +216,12 @@ fun Switch(
                 )
             }
         }
+        Spacer(modifier = Modifier.width(16.dp))
         KompaktSwitch(
             isSwitchedOn = isSwitched,
             height = 30.dp,
             width = 48.dp,
-            horizontalTouchAreaPadding = 16.dp,
+            horizontalTouchAreaPadding = 0.dp,
             verticalTouchAreaPadding = 8.dp
         ) {
             onSwitch(
@@ -227,6 +229,7 @@ fun Switch(
                     is SettingItem.Sound -> settingItem.copy(isChecked = isSwitched.not())
                     is SettingItem.ScreenAlwaysOn -> settingItem.copy(isChecked = isSwitched.not())
                     is SettingItem.WifiOnly -> settingItem.copy(isChecked = isSwitched.not())
+                    is SettingItem.MapUpdatesBadge -> settingItem.copy(isChecked = isSwitched.not())
                     else -> settingItem
                 }
             )
@@ -261,7 +264,7 @@ fun SettingItemViewPreview() {
             ),
             settingItem = SettingItem.ScreenAlwaysOn(
                 R.string.common_toggle_button_h1_wifionly,
-                R.string.maps_menu_toggle_button_body_offlinemapswill,
+                R.string.maps_menu_toggle_button_body_onlyallowdownloadswhen,
             ),
             isLast = false,
             isDownloading = false,

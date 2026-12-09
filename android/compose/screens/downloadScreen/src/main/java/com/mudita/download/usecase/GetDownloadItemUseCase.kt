@@ -2,31 +2,26 @@ package com.mudita.download.usecase
 
 import com.mudita.download.repository.DownloadRepository
 import com.mudita.download.repository.models.DownloadItem
-import com.mudita.map.common.download.OnDownloadFinishUseCase
 import com.mudita.map.common.maps.GetMissingMapsUseCase
-import com.mudita.map.common.region.GetRegionsIndexedEvents
 import com.mudita.map.common.utils.network.NetworkManager
 import com.mudita.maps.data.api.Resource
 import com.mudita.maps.data.api.mapCatching
-import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import net.osmand.data.LatLon
+import javax.inject.Inject
 
 class GetDownloadItemUseCase @Inject constructor(
     private val getMissingMapsUseCase: GetMissingMapsUseCase,
     private val downloadRepository: DownloadRepository,
-    private val networkManager: NetworkManager,
-    private val onDownloadFinishUseCase: OnDownloadFinishUseCase,
-    private val getRegionsIndexedEvents: GetRegionsIndexedEvents,
+    private val networkManager: NetworkManager
 ) {
     @OptIn(ExperimentalCoroutinesApi::class)
     operator fun invoke(latLon: LatLon): Flow<Resource<DownloadItem?>> =
@@ -48,23 +43,12 @@ class GetDownloadItemUseCase @Inject constructor(
     operator fun invoke(missingMap: String): Flow<Resource<DownloadItem?>> =
         networkManager
             .networkStatus
-            .flatMapLatest { getRegionsIndexedEvents() }
             .flatMapLatest { downloadRepository.getIndexesList() }
-            .combine(
-                flow {
-                    emit(null)
-                    emitAll(onDownloadFinishUseCase())
-                }
-            ) { resource, downloadedItem ->
+            .map { resource ->
                 resource.mapCatching { resourceGroup ->
-                    val downloadItem = resourceGroup
+                    resourceGroup
                         .allDownloadItems
                         .first { downloadItem -> missingMap == downloadItem.getBasename() }
-                    if (downloadedItem == downloadItem.getBasename()) {
-                        downloadItem.copy(downloaded = true)
-                    } else {
-                        downloadItem
-                    }
                 }
             }
             .onStart { emit(Resource.Loading()) }

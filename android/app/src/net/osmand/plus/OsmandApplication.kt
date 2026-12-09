@@ -10,6 +10,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Message
 import android.view.accessibility.AccessibilityManager
+import androidx.lifecycle.ProcessLifecycleOwner
+import androidx.lifecycle.coroutineScope
 import btools.routingapp.BRouterServiceConnection
 import btools.routingapp.IBRouterService
 import com.mudita.download.repository.utils.DownloadManager
@@ -23,12 +25,7 @@ import com.mudita.maps.BuildConfig.SENTRY_DSN
 import com.mudita.maps.R
 import com.mudita.sentry.sdk.SentryInitializer
 import dagger.hilt.android.HiltAndroidApp
-import java.io.File
-import java.util.Calendar
-import java.util.Locale
-import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
-import javax.inject.Inject
+import kotlinx.coroutines.launch
 import net.osmand.IndexConstants
 import net.osmand.PlatformUtil
 import net.osmand.aidl.OsmandAidlApi
@@ -63,6 +60,9 @@ import net.osmand.plus.poi.PoiFiltersHelper
 import net.osmand.plus.quickaction.QuickActionRegistry
 import net.osmand.plus.render.RendererRegistry
 import net.osmand.plus.render.TravelRendererHelper
+import net.osmand.plus.resources.LocalMapUpdatesDetector
+import net.osmand.plus.resources.LocalMapsScanner
+import net.osmand.plus.resources.ResourceAutoCloser
 import net.osmand.plus.resources.ResourceManager
 import net.osmand.plus.routepreparationmenu.RoutingOptionsHelper
 import net.osmand.plus.routing.AvoidRoadsHelper
@@ -88,6 +88,12 @@ import net.osmand.router.RoutingConfiguration
 import net.osmand.search.SearchUICore
 import net.osmand.util.Algorithms
 import timber.log.Timber
+import java.io.File
+import java.util.Calendar
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import javax.inject.Inject
 
 @HiltAndroidApp
 class OsmandApplication : Application() {
@@ -136,7 +142,8 @@ class OsmandApplication : Application() {
     var avoidSpecificRoads: AvoidSpecificRoads? = null
     var avoidRoadsHelper: AvoidRoadsHelper? = null
     var bRouterServiceConnection: BRouterServiceConnection? = null
-    var regions: OsmandRegions? = null
+    @Inject
+    lateinit var regions: OsmandRegions
     var geocodingLookupService: GeocodingLookupService? = null
     var searchUICore: QuickSearchHelper? = null
     var mapViewTrackingUtilities: MapViewTrackingUtilities? = null
@@ -157,6 +164,15 @@ class OsmandApplication : Application() {
     @Inject
     lateinit var settingsRepository: SettingsRepository
 
+    @Inject
+    lateinit var resourceAutoCloser: ResourceAutoCloser
+
+    @Inject
+    lateinit var localMapsScanner: LocalMapsScanner
+
+    @Inject
+    lateinit var localMapUpdatesDetector: LocalMapUpdatesDetector
+
     // Typeface
     override fun onCreate() {
 
@@ -171,6 +187,9 @@ class OsmandApplication : Application() {
         if (RestartActivity.isRestartProcess(this)) {
             return
         }
+        if (BUILD_TYPE in listOf("debug", "qa")) {
+            Timber.plant(Timber.DebugTree())
+        }
         var timeToStart = System.currentTimeMillis()
         if (Version.isDeveloperVersion(this)) {
             try {
@@ -183,6 +202,12 @@ class OsmandApplication : Application() {
         uiHandler = Handler()
         appCustomization.setup(this)
         osmandSettings = appCustomization.osmandSettings
+
+        observeSettingsMetricSystem()
+        resourceAutoCloser.attach()
+        localMapsScanner.attach()
+        localMapUpdatesDetector.attach()
+
         if (appInitializer.isFirstTime) {
             osmandSettings?.initExternalStorageDirectory()
         }
@@ -224,6 +249,14 @@ class OsmandApplication : Application() {
         super.onTerminate()
         routingHelper?.voiceRouter?.onApplicationTerminate()
         notificationHelper?.removeNotifications(false)
+    }
+
+    private fun observeSettingsMetricSystem() {
+        ProcessLifecycleOwner.get().lifecycle.coroutineScope.launch {
+            settingsRepository.metricUnitFlow.collect {
+                osmandSettings?.setPreferenceForAllModes(OsmandSettings.DEFAULT_METRIC_SYSTEM, it)
+            }
+        }
     }
 
     fun createLocationServiceHelper(): LocationServiceHelper {
@@ -381,6 +414,12 @@ class OsmandApplication : Application() {
     fun getAppPath(path: String?): File {
         val safePath = path ?: ""
         return File(externalStorageDirectory, safePath)
+    }
+
+    fun getLocalAppPath(path: String?): File {
+        val safePath = path ?: ""
+        val primaryDir = getExternalFilesDirs(null)?.firstOrNull() ?: filesDir
+        return File(primaryDir, safePath)
     }
 
     fun getMapPath(directory: File, path: String?): File {

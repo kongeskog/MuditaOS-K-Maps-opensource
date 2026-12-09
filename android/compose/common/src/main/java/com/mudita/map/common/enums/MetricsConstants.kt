@@ -23,8 +23,15 @@ enum class MetricsConstants(private val key: Int, private val ttsString: String)
 
     companion object {
         fun fromTTSString(ttsString: String): MetricsConstants {
-            return values().firstOrNull { it.ttsString == ttsString }
-                ?: values().first { it.ttsString.startsWith(ttsString) } // fallback for the change in `ttsString`.
+            return MetricsConstants.entries.firstOrNull { it.ttsString == ttsString }
+                ?: MetricsConstants.entries.first { it.ttsString.startsWith(ttsString) } // fallback for the change in `ttsString`.
+        }
+
+        fun fromTTSStringOrNull(ttsString: String?): MetricsConstants? {
+            return ttsString?.let { nonNull ->
+                MetricsConstants.entries.firstOrNull { it.ttsString == nonNull }
+                    ?: MetricsConstants.entries.firstOrNull { it.ttsString.startsWith(nonNull) }
+            }
         }
     }
 }

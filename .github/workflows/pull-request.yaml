@@ -1,21 +1,21 @@
 #.github/workflows/pull-request.yaml
-name: Deployment
+name: Pull Request - Android
 on:
   pull_request:
     types:
       - opened
       - reopened
       - synchronize
-    branches:
-      - develop
+      - ready_for_review
 
 jobs:
-  build_apk:
-    name: Deployment
+  test:
+    name: Test with coverage - Android
     runs-on: [ Linux ]
     env:
       ARTIFACTORY_USERNAME: ${{secrets.ARTIFACTORY_USERNAME}}
       ARTIFACTORY_PASSWORD: ${{secrets.ARTIFACTORY_PASSWORD}}
+      MUDITA_PRIVATE_REPOSITORY_URL: ${{secrets.MUDITA_PRIVATE_REPOSITORY_URL}} 
 
     steps:
       - name: Setup actions
@@ -29,8 +29,35 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v2
 
-      - name:
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        timeout-minutes: 5
+        with:
+          cache-read-only: true
+          gradle-home-cache-cleanup: true
+
+      # Kover
+      - name: Unit tests and coverage
         working-directory: android
-        run: |
-          chmod +x ./gradlew
-          ./gradlew testDebugUnitTest
+        timeout-minutes: 15
+        run: ./gradlew koverXmlReportMain
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: android/build/reports/kover/
+
+      - name: Report coverage
+        uses: mi-kas/kover-report@v2
+        with:
+          path: ${{ github.workspace }}/android/build/reports/kover/reportMain.xml
+          token: ${{ secrets.GITHUB_TOKEN }}
+          title: Code Coverage
+          update-comment: true
+          min-coverage-overall: 0
+          min-coverage-changed-files: 80
+          coverage-counter-type: LINE
+        if: github.event_name == 'pull_request'
+
+      

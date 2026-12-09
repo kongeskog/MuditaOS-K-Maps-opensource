@@ -4,9 +4,7 @@ import app.cash.turbine.test
 import com.mudita.download.repository.DownloadRepository
 import com.mudita.download.repository.models.DownloadItem
 import com.mudita.download.repository.models.ResourceGroup
-import com.mudita.map.common.download.OnDownloadFinishUseCase
 import com.mudita.map.common.maps.GetMissingMapsUseCase
-import com.mudita.map.common.region.GetRegionsIndexedEvents
 import com.mudita.map.common.utils.network.NetworkManager
 import com.mudita.map.common.utils.network.NetworkStatus
 import com.mudita.maps.data.api.Resource
@@ -25,6 +23,7 @@ import kotlinx.coroutines.test.setMain
 import net.osmand.data.LatLon
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -44,12 +43,6 @@ class GetDownloadItemUseCaseTest {
     @MockK
     private lateinit var networkManager: NetworkManager
 
-    @MockK
-    private lateinit var onDownloadFinishUseCase: OnDownloadFinishUseCase
-
-    @MockK
-    private lateinit var getRegionsIndexedEvents: GetRegionsIndexedEvents
-
     private val testCoroutineScheduler = TestCoroutineScheduler()
 
     private lateinit var getDownloadItemUseCase: GetDownloadItemUseCase
@@ -61,8 +54,6 @@ class GetDownloadItemUseCaseTest {
             getMissingMapsUseCase = getMissingMapsUseCase,
             downloadRepository = downloadRepository,
             networkManager = networkManager,
-            onDownloadFinishUseCase = onDownloadFinishUseCase,
-            getRegionsIndexedEvents = getRegionsIndexedEvents,
         )
     }
 
@@ -107,8 +98,6 @@ class GetDownloadItemUseCaseTest {
             coEvery { getMissingMapsUseCase(any<LatLon>()) } returns Result.success(listOf(MISSING_MAP_NAME))
             every { networkManager.networkStatus } returns flowOf(NetworkStatus.Available)
             every { downloadRepository.getIndexesList() } returns flowOf(Resource.Success(poland))
-            every { onDownloadFinishUseCase() } returns flowOf()
-            every { getRegionsIndexedEvents() } returns flowOf(Unit)
 
             // When
             getDownloadItemUseCase(LAT_LON).test {
@@ -120,21 +109,20 @@ class GetDownloadItemUseCaseTest {
         }
 
     @Test
-    @DisplayName("Given there is a missing map for given coordinates but it is currently downloaded, when getDownloadItemUseCase invoked and download is finished, should return success with corresponding DownloadItem and with downloaded field set to true")
+    @DisplayName("Given there is a missing map for given coordinates but it is currently downloaded, when getDownloadItemUseCase invoked, should return success with corresponding DownloadItem and with downloaded field set to true")
     fun testMissingDownloadItemFinishedDownloadingWhenGetDownloadItemUseCaseIsInvoked() =
         runTest {
             // Given
             coEvery { getMissingMapsUseCase(any<LatLon>()) } returns Result.success(listOf(MISSING_MAP_NAME))
             every { networkManager.networkStatus } returns flowOf(NetworkStatus.Available)
-            every { downloadRepository.getIndexesList() } returns flowOf(Resource.Success(poland))
-            every { onDownloadFinishUseCase() } returns flowOf(MISSING_MAP_NAME)
-            every { getRegionsIndexedEvents() } returns flowOf(Unit)
+            every { downloadRepository.getIndexesList() } returns flowOf(Resource.Success(polandWithMasovianDownloaded))
 
             // When
             getDownloadItemUseCase(LAT_LON).test {
                 // Then
                 assertEquals(Resource.Loading(), awaitItem())
-                assertEquals(Resource.Success(masovian.copy(downloaded = true)), awaitItem())
+                val result = awaitItem()
+                assertTrue((result as Resource.Success).model!!.downloaded)
                 awaitComplete()
             }
         }
@@ -148,8 +136,6 @@ class GetDownloadItemUseCaseTest {
             every { networkManager.networkStatus } returns flowOf(NetworkStatus.Unavailable)
             val exception = UnknownHostException()
             every { downloadRepository.getIndexesList() } returns flowOf(Resource.Error(exception))
-            every { onDownloadFinishUseCase() } returns flowOf()
-            every { getRegionsIndexedEvents() } returns flowOf(Unit)
 
             // When
             getDownloadItemUseCase(LAT_LON).test {
@@ -165,6 +151,7 @@ class GetDownloadItemUseCaseTest {
         private const val MISSING_MAP_NAME = "Poland_mazowieckie_europe"
 
         private val masovian = DownloadItem(
+            id = "masovia_poland",
             name = "Mazowieckie",
             description = "297 MB",
             fileName = "Poland_mazowieckie_europe.zip",
@@ -174,6 +161,7 @@ class GetDownloadItemUseCaseTest {
         )
 
         private val greaterPoland = DownloadItem(
+            id = "great-poland_poland",
             name = "Wielkopolskie",
             description = "163 MB",
             fileName = "Poland_wielkopolskie_europe.zip",
@@ -183,10 +171,21 @@ class GetDownloadItemUseCaseTest {
         )
 
         private val poland = ResourceGroup(
+            id = "europe_poland",
             name = "Poland",
             parents = listOf("europe"),
             individualDownloadItems = mutableListOf(
                 masovian,
+                greaterPoland
+            )
+        )
+
+        private val polandWithMasovianDownloaded = ResourceGroup(
+            id = "europe_poland",
+            name = "Poland",
+            parents = listOf("europe"),
+            individualDownloadItems = mutableListOf(
+                masovian.copy(downloaded = true),
                 greaterPoland
             )
         )

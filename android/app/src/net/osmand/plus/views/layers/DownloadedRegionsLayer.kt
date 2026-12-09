@@ -654,11 +654,11 @@ class DownloadedRegionsLayer(context: Context) : OsmandMapLayer(context), IConte
     private val isShowDownloadedMaps: Boolean
         get() = app?.settings?.SHOW_BORDERS_OF_DOWNLOADED_MAPS?.get() == true
 
-    override fun onMapsIndexed() {
+    override fun onMapsIndexed(changedFileNames: Set<String>) {
         onMapsChanged = true
     }
 
-    override fun onMapClosed(fileName: String) {
+    override fun onMapClosed(fileName: String, fileBounds: QuadRect?) {
         onMapsChanged = true
     }
 

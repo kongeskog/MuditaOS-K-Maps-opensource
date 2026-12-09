@@ -5,6 +5,7 @@ tasks.withType(Test).configureEach {
 
 dependencies {
     testImplementation libs.junitJupiterApi
+    testImplementation libs.junitJupiterParams
     testImplementation libs.mockk
     testImplementation libs.coroutinesTest
     testImplementation libs.turbine

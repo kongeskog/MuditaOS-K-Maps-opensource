@@ -5,6 +5,8 @@ import com.mudita.map.common.utils.memory.MemoryManager
 import com.mudita.map.common.utils.memory.MemoryManagerImpl
 import com.mudita.map.common.utils.network.NetworkManager
 import com.mudita.map.common.utils.network.NetworkManagerImpl
+import com.mudita.map.common.utils.network.OfflineModeStatusObserver
+import com.mudita.map.common.utils.network.OfflineModeStatusObserverImpl
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -23,6 +25,10 @@ interface UtilModule {
     @Binds
     @Singleton
     fun bindNetworkManager(networkManager: NetworkManagerImpl): NetworkManager
+
+    @Binds
+    @Singleton
+    fun bindOfflineModeStatusObserver(observer: OfflineModeStatusObserverImpl): OfflineModeStatusObserver
 
     companion object {
 

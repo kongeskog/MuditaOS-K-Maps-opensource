@@ -1,7 +1,0 @@
-ext {
-    sentry_sdk_version = "0.0.62"
-}
-
-dependencies {
-    implementation "com.mudita:sentry-sdk:$sentry_sdk_version"
-}

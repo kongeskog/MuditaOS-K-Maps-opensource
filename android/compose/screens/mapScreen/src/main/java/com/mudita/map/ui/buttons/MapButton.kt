@@ -7,9 +7,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +31,7 @@ import com.mudita.kompakt.commonUi.KompaktTypography900
 import com.mudita.kompakt.commonUi.colorBlack
 import com.mudita.kompakt.commonUi.colorWhite
 import com.mudita.map.common.R
+import com.mudita.map.common.ui.DotBadge
 import com.mudita.map.common.ui.iconSize
 import com.mudita.map.common.ui.mapButtonsCornerInnerRadius
 import com.mudita.map.common.ui.mapButtonsCornerOuterRadius
@@ -38,20 +41,32 @@ import com.mudita.map.common.ui.noIndicationClickable
 fun MapButton(
     modifier: Modifier = Modifier,
     @DrawableRes drawableRes: Int,
+    showBadge: Boolean = false,
     buttonClick: () -> Unit = {}
 ) {
-    Icon(
-        modifier = modifier
-            .clip(RoundedCornerShape(mapButtonsCornerOuterRadius))
-            .noIndicationClickable(onClick = buttonClick)
-            .background(colorWhite)
-            .padding(2.dp)
-            .border(2.dp, colorBlack, RoundedCornerShape(mapButtonsCornerInnerRadius))
-            .padding(18.dp)
-            .size(28.dp),
-        painter = painterResource(id = drawableRes),
-        contentDescription = null
-    )
+    Box(modifier = modifier) {
+        Icon(
+            modifier = Modifier
+                .clip(RoundedCornerShape(mapButtonsCornerOuterRadius))
+                .noIndicationClickable(onClick = buttonClick)
+                .background(colorWhite)
+                .padding(2.dp)
+                .border(2.dp, colorBlack, RoundedCornerShape(mapButtonsCornerInnerRadius))
+                .padding(18.dp)
+                .size(28.dp),
+            painter = painterResource(id = drawableRes),
+            contentDescription = null
+        )
+        if (showBadge) {
+            DotBadge(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 4.dp, y = (-4).dp),
+                dotSize = 20.dp,
+                borderSize = 3.dp,
+            )
+        }
+    }
 }
 
 @Composable
@@ -124,6 +139,16 @@ fun MapZooms(modifier: Modifier = Modifier, zoomClick: (ZoomType) -> Unit = {}) 
 @Preview
 fun MapButtonPreview() {
     MapButton(drawableRes = R.drawable.icon_my_location)
+}
+
+@Composable
+@Preview
+fun MapButtonWithBadgePreview() {
+    MapButton(
+        modifier = Modifier.padding(8.dp),
+        drawableRes = R.drawable.icon_my_location,
+        showBadge = true
+    )
 }
 
 @Composable

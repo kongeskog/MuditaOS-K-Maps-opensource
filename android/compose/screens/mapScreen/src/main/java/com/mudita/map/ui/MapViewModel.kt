@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.mudita.map.common.di.DispatcherQualifier
 import com.mudita.map.common.geocode.GeocodingAddress
 import com.mudita.map.common.maps.GetMissingMapsUseCase
+import com.mudita.map.common.maps.OnMapClosedUseCase
 import com.mudita.map.common.maps.OnMapsReIndexedUseCase
 import com.mudita.map.common.model.MyPlaceItem
 import com.mudita.map.common.model.SearchItem
@@ -18,10 +19,11 @@ import com.mudita.map.common.model.navigation.activated
 import com.mudita.map.common.model.navigation.getLatLons
 import com.mudita.map.common.model.routing.RouteDirectionInfo
 import com.mudita.map.common.navigation.IntermediatePointReachedUseCase
-import com.mudita.map.common.navigation.StopVoiceRouterUseCase
+import com.mudita.map.common.location.LocationServicesProvider
+import com.mudita.map.common.maps.IsMapUpdateAvailableUseCase
+import com.mudita.map.common.navigation.StopNavigationUseCase
 import com.mudita.map.common.repository.SettingsRepository
 import com.mudita.map.common.repository.geocoding.GeocodingRepository
-import com.mudita.map.common.sharedPrefs.AppFirstRunPreference
 import com.mudita.map.common.sharedPrefs.MapTypesPreference
 import com.mudita.map.common.sharedPrefs.SetMapLastKnownLocationUseCase
 import com.mudita.map.common.utils.ChangeMapRotationModeUseCase
@@ -40,24 +42,24 @@ import com.mudita.map.repository.NavigationPointItem
 import com.mudita.map.ui.routeCalculation.RouteCalculationState
 import com.mudita.map.ui.routePlanning.MissingMapsState
 import com.mudita.map.ui.routePlanning.RoutePlanningBottomSheetType
-import com.mudita.map.usecase.CreateNavigationDirectionUseCase
 import com.mudita.map.usecase.CheckMemoryExceededUseCase
+import com.mudita.map.usecase.CreateNavigationDirectionUseCase
 import com.mudita.maps.data.db.entity.SearchHistoryEntity
 import com.mudita.myplaces.repository.MyPlacesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
-import java.util.UUID
-import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -79,8 +81,11 @@ import kotlinx.coroutines.withContext
 import net.osmand.Location
 import net.osmand.data.Amenity
 import net.osmand.data.LatLon
+import net.osmand.data.QuadRect
 import net.osmand.router.errors.RouteCalculationError
 import net.osmand.util.MapUtils
+import java.util.UUID
+import javax.inject.Inject
 
 private const val NAVIGATION_ROUTE_UPDATE_INTERVAL = 2000L
 
@@ -96,23 +101,28 @@ class MapViewModel @Inject constructor(
     private val myPlacesRepository: MyPlacesRepository,
     private val geocodingRepository: GeocodingRepository,
     private val mapTypesPreference: MapTypesPreference,
-    private val appFirstRunPreference: AppFirstRunPreference,
+    private val isMapUpdateAvailableUseCase: IsMapUpdateAvailableUseCase,
     private val osmAndFormatter: OsmAndFormatter,
     private val settingsRepository: SettingsRepository,
     private val historyRepository: HistoryRepository,
     private val vibrationFeedbackManager: VibrationFeedbackManager,
     private val savedStateHandle: SavedStateHandle,
     private val intermediatePointReachedUseCase: IntermediatePointReachedUseCase,
-    private val stopVoiceRouterUseCase: StopVoiceRouterUseCase,
+    private val stopNavigationUseCase: StopNavigationUseCase,
     private val getMissingMapsUseCase: GetMissingMapsUseCase,
     private val onMapsReIndexedUseCase: OnMapsReIndexedUseCase,
+    private val onMapClosedUseCase: OnMapClosedUseCase,
     private val setMapLastKnownLocationUseCase: SetMapLastKnownLocationUseCase,
     private val changeMapRotationModeUseCase: ChangeMapRotationModeUseCase,
     private val checkMemoryExceededUseCase: CheckMemoryExceededUseCase,
+    val locationServicesProvider: LocationServicesProvider,
     @DispatcherQualifier.IO private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
 
     private val onMapGestureEvent = MutableSharedFlow<Pair<LatLon, Int>>(replay = 1)
+
+    private val _action = Channel<MapAction>(Channel.BUFFERED)
+    val action: Flow<MapAction> = _action.receiveAsFlow()
 
     private var detectReachedIntermediatePointsJob: Job? = null
 
@@ -147,11 +157,21 @@ class MapViewModel @Inject constructor(
     private var routeCalculationMemoryJob: Job? = null
 
     init {
-        checkIfAppOpenedForFirstTime()
         restoreNavigationItem()
         updateMissingMapsOnMapsReIndex()
+        observeMapClosed()
         adaptMapRotationToScreenState()
         observeSearchResultCancelled()
+        observeMapUpdatesBadge()
+        viewModelScope.launch {
+            detectMissingRegions().collect()
+        }
+    }
+
+    private fun observeMapUpdatesBadge() {
+        isMapUpdateAvailableUseCase()
+            .onEach { available -> uiState.update { it.copy(showMenuBadge = available) } }
+            .launchIn(viewModelScope)
     }
 
     private fun adaptMapRotationToScreenState() {
@@ -175,26 +195,6 @@ class MapViewModel @Inject constructor(
                 else -> return
             }
         setNavigationItem(savedStateHandle[existingNavigationItemKey])
-    }
-
-    private fun checkIfAppOpenedForFirstTime() {
-        if (appFirstRunPreference.isAppOpenedFirstTime()) {
-            uiState.update {
-                it.copy(screenState = ScreenState.WelcomeToMaps)
-            }
-        }
-    }
-
-    fun closeWelcomeScreen(shouldShowLocationSharingDialog: Boolean) {
-        appFirstRunPreference.setAppOpened()
-        val dialogType = if (shouldShowLocationSharingDialog) {
-            ScreenState.Idle.DialogType.LocationSharing
-        } else {
-            ScreenState.Idle.DialogType.None
-        }
-        uiState.update {
-            it.copy(screenState = ScreenState.Idle(dialogType = dialogType))
-        }
     }
 
     fun initSettings() {
@@ -418,8 +418,8 @@ class MapViewModel @Inject constructor(
                         .onSuccess { address ->
                             updateState(
                                 itemWithDistance.copy(
-                                    localName = address.streetWithBuildingNumber.takeUnless { address.street.isBlank() },
-                                    desc = address.city,
+                                    localName = itemWithDistance.localName ?: address.streetWithBuildingNumber.takeUnless { address.street.isBlank() },
+                                    desc = itemWithDistance.desc ?: address.city,
                                 )
                             )
                         }
@@ -511,6 +511,59 @@ class MapViewModel @Inject constructor(
         }
     }
 
+    private fun observeMapClosed() {
+        viewModelScope.launch {
+            onMapClosedUseCase().collect { event ->
+                val navigationItem = routeState.value.navigationItem
+                    ?: savedStateHandle.get<NavigationItem>(LAUNCHED_NAVIGATION_ITEM)
+                    ?: return@collect
+
+                val routeLatLons = navigationItem.getLatLons()
+                if (!isAnyRoutePointInBounds(routeLatLons, event.fileBounds)) return@collect
+
+                val missingMaps = getMissingMapsUseCase(routeLatLons).getOrNull()
+                if (missingMaps.isNullOrEmpty()) return@collect
+
+                when (val screenState = uiState.value.screenState) {
+                    is ScreenState.PlanningRoute -> {
+                        if (screenState.isCalculating) {
+                            cancelRouteCalculationTimeoutJob()
+                            cancelRouteCalculationMemoryJob()
+                            goBackToPlanRoute(missingMaps, navigationUnavailable = true)
+                        } else {
+                            onMapsMissing(missingMaps)
+                        }
+                    }
+
+                    is ScreenState.NavigationInProgress,
+                    is ScreenState.StopPoint,
+                    is ScreenState.DestinationReached -> {
+                        goBackToPlanRoute(missingMaps, navigationUnavailable = true)
+                    }
+
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    fun dismissNavigationUnavailableDialog() {
+        (uiState.value.screenState as? ScreenState.PlanningRoute)?.let { planningRoute ->
+            uiState.update { it.copy(screenState = planningRoute.copy(dialogType = PlanningRouteDialogType.None)) }
+        }
+    }
+
+    private fun isAnyRoutePointInBounds(routeLatLons: List<LatLon>, bounds: QuadRect?): Boolean {
+        if (bounds == null) return true
+        val routeBounds = QuadRect(
+            routeLatLons.minOf { it.longitude },
+            routeLatLons.maxOf { it.latitude },
+            routeLatLons.maxOf { it.longitude },
+            routeLatLons.minOf { it.latitude },
+        )
+        return QuadRect.intersects(bounds, routeBounds)
+    }
+
     private fun onMapsMissing(missingMaps: List<String>) {
         routeState.update { it.copy(missingMaps = missingMaps) }
 
@@ -522,6 +575,15 @@ class MapViewModel @Inject constructor(
                             MissingMapsState.MissingMapsFound(missingMaps)
                         } else {
                             MissingMapsState.Idle
+                        },
+                        dialogType = when (planningRoute.dialogType) {
+                            PlanningRouteDialogType.NavigationUnavailable -> if (missingMaps.isNotEmpty()) {
+                                PlanningRouteDialogType.NavigationUnavailable
+                            } else {
+                                PlanningRouteDialogType.None
+                            }
+
+                            else -> planningRoute.dialogType
                         }
                     )
                 )
@@ -536,7 +598,8 @@ class MapViewModel @Inject constructor(
             uiState.update {
                 it.copy(
                     screenState = planningRoute.copy(
-                        missingMapsState = MissingMapsState.Idle
+                        missingMapsState = MissingMapsState.Idle,
+                        dialogType = PlanningRouteDialogType.None
                     )
                 )
             }
@@ -544,7 +607,7 @@ class MapViewModel @Inject constructor(
     }
 
     fun activateNavigationItemPoints(onActivated: (NavigationItem) -> Unit = {}) {
-        val item = checkNotNull(routeState.value.navigationItem?.activated()) { "Expected navigationItem to be not null, but was null" }
+        val item = routeState.value.navigationItem?.activated() ?: return
         onActivated(item)
         routeState.update { it.copy(navigationItem = item.copy(currentlySelectedPoint = null)) }
         uiState.update {
@@ -1022,9 +1085,9 @@ class MapViewModel @Inject constructor(
                 }
             }?.awaitAll()
 
-            val screenState = uiState.value.screenState
-            val isCalculatingRoute = (screenState as? ScreenState.PlanningRoute)?.isCalculating == true
-            val isNavigationInProgress = screenState is ScreenState.NavigationInProgress
+            val screenStateSnapshot = uiState.value.screenState
+            val isCalculatingRoute = (screenStateSnapshot as? ScreenState.PlanningRoute)?.isCalculating == true
+            val isNavigationInProgress = screenStateSnapshot is ScreenState.NavigationInProgress
             if (!isCalculatingRoute && !isNavigationInProgress) return@launch
 
             routeState.update {
@@ -1038,9 +1101,20 @@ class MapViewModel @Inject constructor(
             }
 
             if (!routeDirections.isNullOrEmpty()) {
-                uiState.update {
-                    it.copy(
-                        screenState = ScreenState.NavigationInProgress(isCenterButtonVisible = it.showCenterNavigationButton)
+                if (isCalculatingRoute) {
+                    changeMapRotationModeUseCase(
+                        mapRotationEnabled = true,
+                        isWalkingNavigation = selectedNavigationModeItem == NavigationModeItem.Walking,
+                    )
+                    delay(NAVIGATION_INITIAL_ROTATION_DELAY)
+                }
+                uiState.update { state ->
+                    val currentScreenState = state.screenState
+                    val stillCalculating = (currentScreenState as? ScreenState.PlanningRoute)?.isCalculating == true
+                    val stillNavigating = currentScreenState is ScreenState.NavigationInProgress
+                    if (!stillCalculating && !stillNavigating) return@update state
+                    state.copy(
+                        screenState = ScreenState.NavigationInProgress(isCenterButtonVisible = state.showCenterNavigationButton)
                     )
                 }
             }
@@ -1162,8 +1236,12 @@ class MapViewModel @Inject constructor(
         routeState.update { it.copy(searchItem = null) }
     }
 
-    fun goBackToPlanRoute(missingMaps: List<String> = routeState.value.missingMaps, calculationError: RouteCalculationError? = null) {
-        stopVoiceRouterUseCase()
+    fun goBackToPlanRoute(
+        missingMaps: List<String> = routeState.value.missingMaps,
+        calculationError: RouteCalculationError? = null,
+        navigationUnavailable: Boolean = false,
+    ) {
+        stopNavigationUseCase()
         val navigationItem: NavigationItem = savedStateHandle[LAUNCHED_NAVIGATION_ITEM] ?: return
         savedStateHandle[LAUNCHED_NAVIGATION_ITEM] = null
         uiState.update {
@@ -1182,6 +1260,7 @@ class MapViewModel @Inject constructor(
                     } else {
                         RouteCalculationState.NotStarted
                     },
+                    dialogType = if (navigationUnavailable) PlanningRouteDialogType.NavigationUnavailable else PlanningRouteDialogType.None,
                 ),
                 navigationDisplayMode = NavigationDisplayMode.Map,
                 isNavigationBackHandlerEnabled = false,
@@ -1216,7 +1295,7 @@ class MapViewModel @Inject constructor(
         setCenterNavigationVisibility(false)
     }
 
-    fun showLocationSharingDialog() {
+    fun startLocationFlow() {
         when (val screenState = uiState.value.screenState) {
             is ScreenState.PlanningRoute -> {
                 val updatedNavigationItem = getUpdatedNavigationPointsOnGPSError(screenState.navigationItem)
@@ -1224,7 +1303,6 @@ class MapViewModel @Inject constructor(
                     it.copy(
                         screenState = screenState.copy(
                             navigationItem = updatedNavigationItem,
-                            bottomSheetType = RoutePlanningBottomSheetType.LocationSharing,
                             missingMapsState = MissingMapsState.Idle,
                         )
                     )
@@ -1240,7 +1318,7 @@ class MapViewModel @Inject constructor(
             is ScreenState.Idle,
             is ScreenState.SearchResult -> {
                 uiState.update {
-                    it.copy(screenState = ScreenState.Idle(dialogType = ScreenState.Idle.DialogType.LocationSharing))
+                    it.copy(screenState = ScreenState.Idle())
                 }
                 routeState.update {
                     it.copy(searchItem = null, myPlaceItem = null)
@@ -1249,11 +1327,13 @@ class MapViewModel @Inject constructor(
 
             else -> Unit
         }
+        viewModelScope.launch {
+            _action.send(MapAction.StartLocationFlow)
+        }
     }
 
-    fun closeLocationSharingDialog() {
-        when (val state = uiState.value.screenState) {
-            is ScreenState.Idle -> uiState.update { it.copy(screenState = state.copy(dialogType = ScreenState.Idle.DialogType.None)) }
+    fun onLocationFlowCompleted() {
+        when (uiState.value.screenState) {
             is ScreenState.PlanningRoute -> activateNavigationItemPoints()
             else -> Unit
         }
@@ -1324,6 +1404,7 @@ class MapViewModel @Inject constructor(
     companion object {
         const val POINT_REACHED_AUTO_CLOSE_DELAY = 5_000L
         const val SAVE_MAP_LOCATION_SAMPLE_RATE = 1_000L
+        const val NAVIGATION_INITIAL_ROTATION_DELAY = 1_200L
         private const val VISIBLE_INSTRUCTION_COUNT = 4
         private const val NAVIGATION_CALCULATION_FIRST_TIME_LIMIT_MILLIS = 60000L // 1 minute
         private const val WALKING_NAVIGATION_CALCULATION_TIME_LIMIT_MILLIS = 240000L // 4 minutes

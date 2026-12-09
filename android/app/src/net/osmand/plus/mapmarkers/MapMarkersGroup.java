@@ -10,6 +10,7 @@ import net.osmand.util.Algorithms;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 // TODO rename after 4.0 MapMarkersGroup -> ItineraryGroup
 public class MapMarkersGroup {
@@ -26,7 +27,7 @@ public class MapMarkersGroup {
 	private boolean visible = true;
 	private boolean wasShown;
 	private boolean visibleUntilRestart;
-	private List<MapMarker> markers = new ArrayList<>();
+	private CopyOnWriteArrayList<MapMarker> markers = new CopyOnWriteArrayList<>();
 	// TODO should be removed from this class:
 	private ShowHideHistoryButton showHideHistoryButton;
 
@@ -61,7 +62,7 @@ public class MapMarkersGroup {
 	}
 
 	public void setMarkers(List<MapMarker> markers) {
-		this.markers = markers;
+		this.markers = new CopyOnWriteArrayList<>(markers);
 	}
 
 	public void setShowHideHistoryButton(ShowHideHistoryButton showHideHistoryButton) {
@@ -116,7 +117,7 @@ public class MapMarkersGroup {
 		this.visibleUntilRestart = visibleUntilRestart;
 	}
 
-	public List<MapMarker> getMarkers() {
+	public CopyOnWriteArrayList<MapMarker> getMarkers() {
 		return markers;
 	}
 

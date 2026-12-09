@@ -80,11 +80,15 @@ fun DownloadedMapItemView(
                     }
 
                     val downloadStatus = when {
-                        downloadingState == ErrorState.InternetConnectionError ->
+                        downloadingState == ErrorState.InternetConnectionError ||
+                                downloadingState == ErrorState.ReconnectingAfterOfflinePlus ->
                             stringResource(id = string.common_status_tryingtoreconnect)
 
                         downloadingState == ErrorState.InternetConnectionRetryFailed ->
                             stringResource(id = string.common_label_downloadinterrupted)
+
+                        downloadingState == ErrorState.OfflinePlusEnabled ->
+                            stringResource(id = string.common_status_paused)
 
                         downloadingState == DownloadingState.PreparingMap ->
                             stringResource(id = string.maps_managingmaps_status_preparingmap)
@@ -113,7 +117,7 @@ fun DownloadedMapItemView(
                     painter = painterResource(
                         when {
                             downloadingState.isError -> commonR.drawable.ic_alert
-                            downloadingState.isCancelable -> commonR.drawable.ic_cancel
+                            downloadingState.isCancelable -> commonR.drawable.ic_cancel_outlined_small
                             isEditMode -> downloadR.drawable.ic_remove
                             isDownloaded -> commonR.drawable.ic_success
                             else -> commonR.drawable.ic_download
@@ -180,11 +184,15 @@ fun DownloadedMapItemView(
                         DownloadingState.PreparingMap ->
                             stringResource(string.maps_managingmaps_status_preparingmap)
 
-                        ErrorState.InternetConnectionError ->
+                        ErrorState.InternetConnectionError,
+                        ErrorState.ReconnectingAfterOfflinePlus ->
                             stringResource(string.common_status_tryingtoreconnect)
 
                         ErrorState.InternetConnectionRetryFailed ->
                             stringResource(string.common_label_downloadinterrupted)
+
+                        ErrorState.OfflinePlusEnabled ->
+                            stringResource(id = string.common_status_paused)
 
                         ErrorState.IoError,
                         ErrorState.MemoryNotEnough ->
@@ -209,7 +217,7 @@ fun DownloadedMapItemView(
                         id = when {
                             isEditMode -> downloadR.drawable.ic_remove
                             downloadingState.isError -> commonR.drawable.ic_alert
-                            downloadingState.isCancelable -> commonR.drawable.ic_cancel
+                            downloadingState.isCancelable -> commonR.drawable.ic_cancel_outlined_small
                             !item.updateAvailable -> commonR.drawable.ic_success
                             else -> commonR.drawable.ic_download
                         }

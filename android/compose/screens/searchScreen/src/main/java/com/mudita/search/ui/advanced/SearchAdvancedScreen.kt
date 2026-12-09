@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -53,6 +54,7 @@ import com.mudita.map.common.model.SearchItem
 import com.mudita.map.common.model.SearchItemData
 import com.mudita.map.common.model.SearchItemType
 import com.mudita.map.common.model.navigation.NavigationItem
+import com.mudita.map.common.ui.window.HideStatusBarEffect
 import com.mudita.map.common.utils.conditional
 import com.mudita.search.R
 import com.mudita.search.ui.ShowOnMap
@@ -70,6 +72,8 @@ fun SearchAdvancedScreen(
     searchUICore: SearchUICore? = null,
     showOnMap: (SearchItemData.Address) -> Unit
 ) {
+    HideStatusBarEffect(enabled = false)
+
     val state = searchAdvancedViewModel.uiState.collectAsState()
     val focusRequester = remember { FocusRequester() }
 
@@ -90,7 +94,10 @@ fun SearchAdvancedScreen(
         searchAdvancedViewModel.obtainIntent(SearchAdvancedViewModel.Intent.SearchQueryChange(searchItem?.localName?.plus(searchItem.desc) ?: ""))
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier
+        .fillMaxSize()
+        .statusBarsPadding()
+    ) {
         if (searchState.isSearching) LoadingView(
             modifier = Modifier
                 .fillMaxWidth()
@@ -115,11 +122,10 @@ fun SearchAdvancedScreen(
                     modifier = Modifier
                         .wrapContentSize()
                         .padding(start = 16.dp),
-                    com.mudita.map.common.R.drawable.ic_arrow_left_black,
-                    touchAreaPadding = PaddingValues(0.dp)
-                ) {
-                    onBackClicked.invoke()
-                }
+                    iconResId = com.mudita.map.common.R.drawable.ic_arrow_left_black,
+                    touchAreaPadding = PaddingValues(0.dp),
+                    onClick = onBackClicked
+                )
                 TextField(
                     modifier = Modifier
                         .wrapContentHeight()
@@ -154,11 +160,12 @@ fun SearchAdvancedScreen(
                     trailingIcon = {
                         if (state.value.searchText.isNotEmpty()) KompaktIconButton(
                             modifier = Modifier.wrapContentSize(),
-                            com.mudita.map.common.R.drawable.ic_cancel_small
-                        ) {
-                            searchAdvancedViewModel.runSearch("")
-                            searchAdvancedViewModel.obtainIntent(SearchAdvancedViewModel.Intent.SearchQueryChange(""))
-                        }
+                            iconResId = com.mudita.map.common.R.drawable.ic_cancel_small,
+                            onClick = {
+                                searchAdvancedViewModel.runSearch("")
+                                searchAdvancedViewModel.obtainIntent(SearchAdvancedViewModel.Intent.SearchQueryChange(""))
+                            }
+                        )
                     }
                 )
             }

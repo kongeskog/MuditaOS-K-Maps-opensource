@@ -3,10 +3,14 @@ package com.mudita.download.repository.utils
 import com.mudita.download.repository.models.DownloadItem
 import com.mudita.download.repository.models.DownloadRegions
 import com.mudita.download.repository.models.Downloadable
-import java.io.File
+import com.mudita.download.repository.models.containsById
+import com.mudita.download.repository.models.removeById
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import net.osmand.IndexConstants
-import net.osmand.map.OsmandRegions
+import java.io.File
+import java.util.concurrent.ConcurrentLinkedDeque
 
 object DownloadManager {
 
@@ -15,12 +19,18 @@ object DownloadManager {
     private const val DAY_IN_SECONDS = 86400
     private const val HOUR_IN_SECONDS = 3600
 
-    var appRegions = OsmandRegions()
-    val downloadQueue = ArrayDeque<Downloadable>()
+    private val _regionsLoaded = MutableStateFlow(false)
+    val regionsLoaded: StateFlow<Boolean> = _regionsLoaded.asStateFlow()
+
+    fun setRegionsLoaded() {
+        _regionsLoaded.value = true
+    }
+
+    val downloadQueue = ConcurrentLinkedDeque<Downloadable>()
     val isDownloading = MutableStateFlow(false)
     var downloadCanceled = false
     var downloadSkipped = false
-    val skippedProvinces = mutableMapOf<Downloadable, MutableList<DownloadItem>>()
+    val skippedProvinces = mutableMapOf<String, MutableList<DownloadItem>>()
     var downloadingMap: Downloadable? = null
     var getAppPath: ((indexConstant: String) -> File)? = null
     var downloadDirectories = emptyList<String>()
@@ -31,7 +41,7 @@ object DownloadManager {
         if (map is DownloadRegions) {
             val queuedMaps = map.regions.filter { !it.downloaded && !isProvinceSkipped(it) }
             addAll(queuedMaps)
-            map.currentDownloadingProvince?.let { remove(it) }
+            map.currentDownloadingProvince?.let { removeById(it) }
         }
     }
 
@@ -41,7 +51,7 @@ object DownloadManager {
 
     fun isProvinceSkipped(province: DownloadItem): Boolean {
         skippedProvinces.values.forEach {
-            if (it.contains(province)) return true
+            if (it.containsById(province)) return true
         }
         return false
     }
@@ -62,9 +72,9 @@ object DownloadManager {
 
     fun isMapRegionQueued(item: DownloadItem): Boolean {
         val queuedRegions = downloadQueue.filterIsInstance<DownloadRegions>()
-        return queuedRegions.any { it.regions.contains(item) }
+        return queuedRegions.any { it.regions.containsById(item) }
     }
 
     fun isMapRegionDownloading(item: DownloadItem): Boolean =
-        (downloadingMap as? DownloadRegions)?.regions?.contains(item) ?: false
+        (downloadingMap as? DownloadRegions)?.regions?.containsById(item) ?: false
 }

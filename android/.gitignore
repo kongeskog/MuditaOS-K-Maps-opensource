@@ -47,3 +47,5 @@ mudita-compact-ui
 
 # Build artifacts
 aboutlibraries.json
+
+/mocks

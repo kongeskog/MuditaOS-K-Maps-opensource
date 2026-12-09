@@ -372,6 +372,7 @@ class SearchResultViewModelTest {
         )
 
         private val downloadItem = DownloadItem(
+            id = "lower-silesia_poland",
             name = "Poland_dolnoslaskie",
             description = "",
             fileName = "Poland_dolnoslaskie.zip",

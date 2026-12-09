@@ -250,8 +250,25 @@ public class DataStorageHelper {
 	}
 
 	public StorageItem getCurrentStorage() {
-		return currentDataStorage;
+        StorageItem item = getCurrentStorageIfExists();
+        if (item == null) {
+            initStorageItems();
+            item = getCurrentStorageIfExists();
+            if (item == null) {
+                item = getStorage(INTERNAL_STORAGE);
+            }
+        }
+
+        return item;
 	}
+
+	private StorageItem getCurrentStorageIfExists() {
+        File file = new File(currentDataStorage.getDirectory());
+        if (file.exists()) {
+		    return currentDataStorage;
+        }
+        return null;
+    }
 
 	private void addItem(StorageItem item) {
 		if (currentStorageType == item.getType() && currentStoragePath.equals(item.getDirectory())) {

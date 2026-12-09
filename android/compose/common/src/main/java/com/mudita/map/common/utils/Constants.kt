@@ -10,3 +10,5 @@ const val MAX_ZOOM_LEVEL = 21
 const val MIN_ZOOM_LEVEL = 2
 
 const val DESCRIPTION_SEPARATOR = "  |  "
+
+const val LOADING_INDICATOR_DELAY_MS = 3_000L

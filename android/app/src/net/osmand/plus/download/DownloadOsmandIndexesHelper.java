@@ -185,7 +185,7 @@ public class DownloadOsmandIndexesHelper {
 	@NonNull
 	private static List<IndexItem> listDefaultTtsVoiceIndexes(OsmandApplication app, List<AssetEntry> bundledAssets) {
 		List<IndexItem> defaultTTS = new ArrayList<>();
-		File voiceDirPath = app.getAppPath(IndexConstants.VOICE_INDEX_DIR);
+		File voiceDirPath = app.getLocalAppPath(IndexConstants.VOICE_INDEX_DIR);
 		long installDate = getInstallDate(app);
 
 		for (AssetEntry asset : bundledAssets) {

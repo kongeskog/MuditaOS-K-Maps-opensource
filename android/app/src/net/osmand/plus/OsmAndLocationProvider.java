@@ -2,7 +2,6 @@ package net.osmand.plus;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
-import android.app.Activity;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.hardware.GeomagneticField;
@@ -58,8 +57,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class OsmAndLocationProvider implements SensorEventListener {
-
-	public static final int REQUEST_LOCATION_PERMISSION = 100;
 
 	public static final String SIMULATED_PROVIDER = "OsmAnd";
 	public static final String SIMULATED_PROVIDER_GPX = "GPX";
@@ -1019,14 +1016,5 @@ public class OsmAndLocationProvider implements SensorEventListener {
 	public static boolean hasCoarseLocationPermission(@NonNull Context context) {
 		return ActivityCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION)
 				== PackageManager.PERMISSION_GRANTED;
-	}
-
-	public static void requestFineLocationPermissionIfNeeded(Activity activity) {
-		if (!isLocationPermissionAvailable(activity)) {
-			ActivityCompat.requestPermissions(activity, new String[] {
-							Manifest.permission.ACCESS_FINE_LOCATION,
-							Manifest.permission.ACCESS_COARSE_LOCATION},
-					REQUEST_LOCATION_PERMISSION);
-		}
 	}
 }

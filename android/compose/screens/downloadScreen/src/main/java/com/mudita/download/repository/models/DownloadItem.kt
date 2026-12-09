@@ -4,19 +4,17 @@ import com.mudita.download.repository.utils.CHARS_LENGTH_IN_SIZE_TEXT
 import com.mudita.download.repository.utils.DownloadManager
 
 data class DownloadItem(
-    var name: String = "",
-    var description: String,
+    override val id: String,
+    val name: String,
+    val description: String,
     val fileName: String,
     val size: String,
     val targetSize: String,
     val timestamp: Long? = null,
     var downloaded: Boolean = false,
+    val parentId: String = "",
     val parentName: String = "",
 ) : Resource, Downloadable, MapFile {
-
-    override val id: String = "$parentNameTag${getBasename()}"
-
-    val parentNameTag: String get() = "[$parentName]"
 
     fun getSizeAsMB(): Double {
         return size.dropLast(CHARS_LENGTH_IN_SIZE_TEXT).toDouble()

@@ -4,17 +4,17 @@ plugins {
     id("com.google.dagger.hilt.android")
     id("kotlin-parcelize")
     id("org.jetbrains.kotlin.plugin.compose")
-    kotlin("kapt")
+    id("com.google.devtools.ksp")
 }
 
 apply(from = rootProject.file("test-common.gradle"))
 
 android {
     namespace = "com.mudita.map.common"
-    compileSdk = 34
+    compileSdk = libs.versions.androidCompileSdk.get().toInt()
 
     defaultConfig {
-        minSdk = 31
+        minSdk = libs.versions.androidMinSdk.get().toInt()
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -35,10 +35,6 @@ android {
         compose = true
         buildConfig = true
     }
-
-    kapt {
-        correctErrorTypes = true
-    }
 }
 
 dependencies {
@@ -47,6 +43,7 @@ dependencies {
     api(project(":frontitude"))
 
     api(libs.kompaktUI)
+    implementation(libs.kompaktSdk)
     api(libs.material3)
     api(libs.composeFoundation)
     api(libs.composeNavigation)
@@ -56,8 +53,9 @@ dependencies {
     debugApi(libs.composeUITooling)
     api(libs.timber)
 
-    kapt(libs.hiltCompiler)
+    ksp(libs.hiltCompiler)
 
+    implementation(libs.lifecycle.process)
     implementation(libs.datastore)
     implementation(libs.hiltAndroid)
     api(libs.hiltNavigation)

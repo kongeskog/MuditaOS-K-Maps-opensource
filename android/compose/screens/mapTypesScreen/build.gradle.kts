@@ -4,22 +4,22 @@ plugins {
     id("com.google.dagger.hilt.android")
     id("kotlin-parcelize")
     id("org.jetbrains.kotlin.plugin.compose")
-    kotlin("kapt")
+    id("com.google.devtools.ksp")
 }
 
 android {
     namespace = "com.mudita.maptypes"
-    compileSdk = 34
+    compileSdk = libs.versions.androidCompileSdk.get().toInt()
 
     defaultConfig {
-        minSdk = 31
+        minSdk = libs.versions.androidMinSdk.get().toInt()
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = true
+            isMinifyEnabled = false
         }
         debug {
             isMinifyEnabled = false
@@ -50,7 +50,7 @@ dependencies {
     implementation(libs.retrofitGsonConverter)
     implementation(libs.okhttp)
 
-    kapt(libs.hiltCompiler)
+    ksp(libs.hiltCompiler)
 
     debugImplementation(libs.composeUITooling)
 }

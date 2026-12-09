@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -15,9 +16,10 @@ import com.mudita.kompakt.commonUi.KompaktTypography900
 import com.mudita.kompakt.commonUi.colorWhite
 import com.mudita.kompakt.commonUi.components.appBar.KompaktTopAppBar
 import com.mudita.map.common.ui.topAppBarHeight
-import com.mudita.map.common.R as commonR
+import com.mudita.map.common.ui.window.HideStatusBarEffect
 import com.mudita.maps.frontitude.R.string
 import com.mudita.menu.repository.model.MenuItem
+import com.mudita.map.common.R as commonR
 
 @Composable
 fun MenuScreen(
@@ -27,10 +29,13 @@ fun MenuScreen(
     val state by viewModel.state.collectAsState()
     val hasDownloadErrors by viewModel.hasDownloadErrors.collectAsState()
 
+    HideStatusBarEffect(enabled = false)
+
     Column(
         modifier = Modifier
             .background(colorWhite)
             .fillMaxSize()
+            .statusBarsPadding()
             .imePadding(),
         verticalArrangement = Arrangement.Top,
     ) {
@@ -43,7 +48,12 @@ fun MenuScreen(
         )
         state.menuItems.forEachIndexed { index, item ->
             val showAlert = item == MenuItem.ManageMaps && hasDownloadErrors
-            MenuItemView(menuItem = item, isLast = index == state.menuItems.lastIndex, showAlert = showAlert) {
+            MenuItemView(
+                menuItem = item,
+                isLast = index == state.menuItems.lastIndex,
+                showAlert = showAlert,
+                showBadge = item == MenuItem.ManageMaps && state.showManageMapsBadge,
+            ) {
                 onItemClicked(it)
             }
         }

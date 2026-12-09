@@ -8,7 +8,7 @@ sealed class MapResponseType {
 
     data class MapDto(
         @SerializedName("name")
-        val name: String,
+        val regionId: String,
         @SerializedName("size")
         val size: String,
         @SerializedName("targetSize")
@@ -21,7 +21,7 @@ sealed class MapResponseType {
 
     data class RegionDto(
         @SerializedName("name")
-        val name: String,
+        val regionId: String,
         @SerializedName("size")
         val size: String?,
         @SerializedName("targetSize")

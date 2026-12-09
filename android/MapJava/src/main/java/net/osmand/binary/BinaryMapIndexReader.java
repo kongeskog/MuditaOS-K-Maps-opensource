@@ -905,12 +905,7 @@ public class BinaryMapIndexReader {
 
       for(BinaryMapIndexReader.MapIndex mapIndex : this.mapIndexes) {
          if (filterMapIndex == null || mapIndex == filterMapIndex) {
-            if (mapIndex.encodingRules.isEmpty()) {
-               this.codedIS.seek((long)mapIndex.filePointer);
-               int oldLimit = this.codedIS.pushLimit(mapIndex.length);
-               this.readMapIndex(mapIndex, true);
-               this.codedIS.popLimit(oldLimit);
-            }
+            boolean encodingRulesLoaded = !mapIndex.encodingRules.isEmpty();
 
             for(BinaryMapIndexReader.MapRoot index : mapIndex.getRoots()) {
                if (index.minZoom <= req.zoom
@@ -919,6 +914,14 @@ public class BinaryMapIndexReader {
                   && index.left <= req.right
                   && index.top <= req.bottom
                   && index.bottom >= req.top) {
+                  // Lazy load encoding rules on first matching root (avoids disk I/O for non-intersecting files)
+                  if (!encodingRulesLoaded) {
+                     encodingRulesLoaded = true;
+                     this.codedIS.seek((long)mapIndex.filePointer);
+                     int oldLimit = this.codedIS.pushLimit(mapIndex.length);
+                     this.readMapIndex(mapIndex, true);
+                     this.codedIS.popLimit(oldLimit);
+                  }
                   if (index.trees == null) {
                      index.trees = new ArrayList<>();
                      this.codedIS.seek((long)index.filePointer);
